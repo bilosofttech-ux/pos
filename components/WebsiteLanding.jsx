@@ -61,7 +61,7 @@ import {
 import { BUSINESS_TYPES, getActiveBusinessConfig, setActiveBusinessType } from '../utils/businessConfig';
 import apiClient from '../services/apiClient';
 
-export default function WebsiteLanding({ onLaunchApp, onOpenLogin, onOpenBusinessSelector, currentUser, onLogout }) {
+export default function WebsiteLanding({ onLaunchApp, onOpenLogin, onOpenBusinessSelector, currentUser, onLogout, onOpenDownload }) {
   const [themeMode, setThemeMode] = useState('light');
   const [activeTab, setActiveTab] = useState('pharmacy');
   const [stats, setStats] = useState({
@@ -212,6 +212,16 @@ export default function WebsiteLanding({ onLaunchApp, onOpenLogin, onOpenBusines
 
           {/* Right Action Controls */}
           <div className="flex items-center gap-3">
+            {/* Download Desktop App Button */}
+            <button
+              onClick={onOpenDownload}
+              className="px-3 py-2 rounded-xl border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-600 dark:text-cyan-400 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+              title="Download Desktop Edition (100% Offline)"
+            >
+              <Smartphone className="w-3.5 h-3.5 text-cyan-500" />
+              <span className="hidden sm:inline">Offline App</span>
+            </button>
+
             {/* Theme Toggle */}
             <button
               onClick={toggleTheme}
@@ -223,19 +233,31 @@ export default function WebsiteLanding({ onLaunchApp, onOpenLogin, onOpenBusines
 
             {/* Launch App / Login Button */}
             {currentUser ? (
-              <button
-                onClick={onLaunchApp}
-                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-500 hover:from-indigo-500 hover:to-cyan-400 text-white text-xs font-bold shadow-xl shadow-indigo-600/25 transition-all hover:scale-105 flex items-center gap-2 cursor-pointer"
-              >
-                <span>Launch ERP Workspace</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-2">
+                <span className="hidden sm:inline-block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  {currentUser.fullName}
+                </span>
+                <button
+                  onClick={onLaunchApp}
+                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-500 hover:from-indigo-500 hover:to-cyan-400 text-white text-xs font-bold shadow-xl shadow-indigo-600/25 transition-all hover:scale-105 flex items-center gap-2 cursor-pointer"
+                >
+                  <span>Launch Workspace</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={onLogout}
+                  className="px-3 py-2 rounded-xl border border-rose-500/30 text-rose-500 hover:bg-rose-500/10 text-xs font-bold transition-all cursor-pointer"
+                  title="Sign Out"
+                >
+                  Logout
+                </button>
+              </div>
             ) : (
               <button
                 onClick={onOpenLogin}
                 className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-500 hover:from-indigo-500 hover:to-cyan-400 text-white text-xs font-bold shadow-xl shadow-indigo-600/25 transition-all hover:scale-105 flex items-center gap-2 cursor-pointer"
               >
-                <span>Launch POS Terminal</span>
+                <span>Sign In / Register</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             )}
@@ -295,6 +317,13 @@ export default function WebsiteLanding({ onLaunchApp, onOpenLogin, onOpenBusines
               <span>Customer / Booker Portal</span>
               <ExternalLink className="w-4 h-4 text-slate-400" />
             </a>
+
+            <button
+              onClick={onOpenDownload}
+              className="px-6 py-4 rounded-2xl bg-cyan-950/60 hover:bg-cyan-900/60 border border-cyan-500/40 text-cyan-300 font-bold text-sm shadow-xl shadow-cyan-950/30 transition-all hover:scale-105 flex items-center gap-2.5 cursor-pointer"
+            >
+              <span>💻 Download Offline App</span>
+            </button>
 
             <button
               onClick={onOpenBusinessSelector}

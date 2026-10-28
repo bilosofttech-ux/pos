@@ -42,11 +42,33 @@ import FixedAssetsValuationMaster from '../components/FixedAssetsValuationMaster
 import AppSidebar from '../components/AppSidebar';
 import IncomingOrdersModal from '../components/IncomingOrdersModal';
 import WebsiteLanding from '../components/WebsiteLanding';
-import { LogOut, Globe, Sparkles, Activity, ChevronLeft, LayoutGrid, Zap } from 'lucide-react';
+import ChangePasswordModal from '../components/ChangePasswordModal';
+import DownloadDesktopModal from '../components/DownloadDesktopModal';
+import TrialModal from '../components/TrialModal';
+import {
+  LogOut,
+  Globe,
+  Sparkles,
+  Activity,
+  ChevronLeft,
+  LayoutGrid,
+  Zap,
+  KeyRound,
+  Laptop,
+  Download,
+  Clock,
+  ShieldCheck,
+  Lock,
+} from 'lucide-react';
 import apiClient from '../services/apiClient';
 import { getActiveBusinessConfig, getActiveBusinessType } from '../utils/businessConfig';
 
 export default function Home() {
+  const [isMounted, setIsMounted] = useState(false);
+  const [showDownloadModal, setShowDownloadModal] = useState(false);
+  const [showTrialModal, setShowTrialModal] = useState(false);
+  const [isLicensed, setIsLicensed] = useState(false);
+
   // Check if current URL is the standalone customer order portal
   const [isOrderPortalMode, setIsOrderPortalMode] = useState(false);
 
@@ -59,7 +81,6 @@ export default function Home() {
         if (urlParams.get('view') === 'app') return 'app';
         const savedMode = safeStorage.getItem('pos_view_mode');
         if (savedMode) return savedMode;
-        // Default to website showcase if not logged in, or app if logged in
         const user = safeStorage.getItem('pos_current_user');
         return user ? 'app' : 'website';
       } catch (e) {
@@ -70,6 +91,7 @@ export default function Home() {
   });
 
   const [showLoginModal, setShowLoginModal] = useState(false);
+  const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
 
   // Current Authenticated User Session State
   const [currentUser, setCurrentUser] = useState(() => {
@@ -121,6 +143,7 @@ export default function Home() {
 
   // Initialize client-side state after mounting
   useEffect(() => {
+    setIsMounted(true);
     try {
       const searchParams = new URLSearchParams(window.location.search);
       const hash = window.location.hash || '';
@@ -268,9 +291,62 @@ export default function Home() {
 
   // Handle User Logout Callback
   const handleLogout = () => {
-    setCurrentUser(null);
     safeStorage.removeItem('pos_current_user');
-    setMainViewMode('website');
+    safeStorage.removeItem('pos_view_mode');
+    safeStorage.removeItem('pos_active_window');
+    try {
+      window.localStorage.removeItem('pos_current_user');
+      window.sessionStorage.clear();
+    } catch (e) {}
+
+    setCurrentUser(null);
+    setShowLoginModal(true);
+    setMainViewMode('app');
+    setActiveWindow('menu');
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('pos_user_logged_out'));
+    }
+  };
+
+  // 30-Day Free Trial Evaluation Helper
+  const getTrialInfo = () => {
+    if (!currentUser) return { daysRemaining: 30, isExpired: false, isLicensed: false };
+
+    const userLicensed =
+      isLicensed ||
+      currentUser.isLicensed ||
+      (typeof window !== 'undefined' && safeStorage.getItem(`pos_licensed_${currentUser.id}`) === 'true');
+    if (userLicensed) {
+      return { daysRemaining: 999, isExpired: false, isLicensed: true };
+    }
+
+    let startTimestamp = null;
+    if (currentUser.createdAt) {
+      startTimestamp = new Date(currentUser.createdAt).getTime();
+    }
+    if (!startTimestamp || isNaN(startTimestamp)) {
+      const savedStart = safeStorage.getItem(`pos_trial_start_${currentUser.id}`);
+      if (savedStart) {
+        startTimestamp = parseInt(savedStart, 10);
+      } else {
+        startTimestamp = Date.now();
+        safeStorage.setItem(`pos_trial_start_${currentUser.id}`, String(startTimestamp));
+      }
+    }
+
+    const elapsedDays = Math.floor((Date.now() - startTimestamp) / (1000 * 60 * 60 * 24));
+    const daysRemaining = Math.max(0, 30 - elapsedDays);
+    const isExpired = daysRemaining <= 0;
+
+    return { daysRemaining, isExpired, isLicensed: false };
+  };
+
+  const handleActivateLicense = (key) => {
+    if (!currentUser) return;
+    safeStorage.setItem(`pos_licensed_${currentUser.id}`, 'true');
+    safeStorage.setItem(`pos_license_key_${currentUser.id}`, key);
+    setIsLicensed(true);
   };
 
   // Check module permission helper
@@ -316,8 +392,14 @@ export default function Home() {
     if (!currentUser || !currentUser.id) return;
 
     const fetchLivePermissions = async () => {
+      // Abort if user session ended or logged out
+      if (!safeStorage.getItem('pos_current_user')) return;
+
       try {
         const liveData = await apiClient.get(`/users/${currentUser.id}/permissions`);
+        // Check again after awaiting response to prevent reviving logged-out session
+        if (!safeStorage.getItem('pos_current_user')) return;
+
         if (liveData) {
           if (!liveData.isActive) {
             alert('🚨 Account Notice: Your user account has been disabled by Administrator.');
@@ -331,8 +413,10 @@ export default function Home() {
             permissions: liveData.permissions,
           };
 
-          setCurrentUser(updatedUser);
-          safeStorage.setItem('pos_current_user', JSON.stringify(updatedUser));
+          if (safeStorage.getItem('pos_current_user')) {
+            setCurrentUser(updatedUser);
+            safeStorage.setItem('pos_current_user', JSON.stringify(updatedUser));
+          }
 
           if (activeWindow !== 'menu' && !checkPermissionForWindow(activeWindow)) {
             alert('🔒 Real-Time Security Notice: Access to this module was revoked by Admin.');
@@ -343,6 +427,11 @@ export default function Home() {
     };
 
     const interval = setInterval(fetchLivePermissions, 3500);
+
+    const handleLogoutListener = () => {
+      clearInterval(interval);
+    };
+    window.addEventListener('pos_user_logged_out', handleLogoutListener);
 
     const handleStorageChange = (e) => {
       if (e.key === 'pos_permissions_updated_timestamp') {
@@ -355,6 +444,7 @@ export default function Home() {
     return () => {
       clearInterval(interval);
       window.removeEventListener('storage', handleStorageChange);
+      window.removeEventListener('pos_user_logged_out', handleLogoutListener);
     };
   }, [currentUser, activeWindow]);
 
@@ -438,6 +528,18 @@ export default function Home() {
 
   const isLight = themeMode === 'light';
 
+  // Hydration safety gate: Ensure initial server render matches client initial mount
+  if (!isMounted) {
+    return (
+      <div className="min-h-screen bg-[#070913] flex items-center justify-center font-poppins">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-10 h-10 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
+          <span className="text-xs text-slate-400">Loading CloudPOS Workspace...</span>
+        </div>
+      </div>
+    );
+  }
+
   // 1. Standalone Customer / Booker Digital Order Portal
   if (isOrderPortalMode) {
     return (
@@ -447,7 +549,31 @@ export default function Home() {
     );
   }
 
-  // 2. High-Converting Modern SaaS Website View
+  // 2. Direct Register and Login Portal for Unauthenticated Visitors
+  if (!currentUser) {
+    return (
+      <div className="relative">
+        <LoginScreen onLoginSuccess={handleLoginSuccess} />
+      </div>
+    );
+  }
+
+  // 3. 30-Day Free Trial Check & Lock Screen
+  const trialInfo = getTrialInfo();
+  if (trialInfo.isExpired) {
+    return (
+      <TrialModal
+        isOpen={true}
+        isForcedLock={true}
+        currentUser={currentUser}
+        trialInfo={trialInfo}
+        onActivateLicense={handleActivateLicense}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
+  // 4. High-Converting Modern SaaS Website View (for logged-in user who toggles to website view)
   if (mainViewMode === 'website' && !showLoginModal) {
     return (
       <ErrorBoundary onReset={() => window.location.reload()}>
@@ -457,29 +583,13 @@ export default function Home() {
           onOpenBusinessSelector={() => setShowBusinessSelector(true)}
           currentUser={currentUser}
           onLogout={handleLogout}
+          onOpenDownload={() => setShowDownloadModal(true)}
         />
         {/* Business Selector Modal */}
         <BusinessSelectorHub isOpen={showBusinessSelector} onClose={() => setShowBusinessSelector(false)} />
+        {/* Download Offline App Modal */}
+        <DownloadDesktopModal isOpen={showDownloadModal} onClose={() => setShowDownloadModal(false)} />
       </ErrorBoundary>
-    );
-  }
-
-  // 3. Login Screen (if clicked sign in or unauthenticated in app mode)
-  if (!currentUser || showLoginModal) {
-    return (
-      <div className="relative">
-        <button
-          onClick={() => {
-            setShowLoginModal(false);
-            setMainViewMode('website');
-          }}
-          className="fixed top-6 left-6 z-50 px-4 py-2 rounded-xl bg-slate-900/80 backdrop-blur-md border border-slate-700 text-white text-xs font-semibold hover:bg-slate-800 transition-colors flex items-center gap-2 cursor-pointer shadow-xl"
-        >
-          <Globe className="w-4 h-4 text-cyan-400" />
-          <span>‹ Back to Website</span>
-        </button>
-        <LoginScreen onLoginSuccess={handleLoginSuccess} />
-      </div>
     );
   }
 
@@ -520,6 +630,36 @@ export default function Home() {
           <span className="hidden sm:inline">Website Portal</span>
         </button>
 
+        {/* Download Offline Desktop App Button */}
+        <button
+          type="button"
+          onClick={() => setShowDownloadModal(true)}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+            isLight
+              ? 'bg-cyan-50 hover:bg-cyan-100 text-cyan-900 border-cyan-300'
+              : 'bg-cyan-950/60 hover:bg-cyan-900/60 text-cyan-300 border-cyan-800/80'
+          }`}
+          title="Download 100% Offline Desktop App"
+        >
+          <Laptop className="w-3.5 h-3.5 text-cyan-500" />
+          <span className="hidden sm:inline">Offline App</span>
+          <Download className="w-3 h-3 opacity-70" />
+        </button>
+
+        {/* 30-Day Free Trial Status Pill */}
+        {currentUser && !trialInfo.isLicensed && (
+          <button
+            type="button"
+            onClick={() => setShowTrialModal(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 text-xs font-bold transition-all cursor-pointer shadow-xs"
+            title="30-Day Evaluation Period - Click to Upgrade"
+          >
+            <Clock className="w-3.5 h-3.5 text-amber-500 animate-pulse" />
+            <span>Trial: {trialInfo.daysRemaining}d left</span>
+            <span className="text-[10px] bg-amber-500 text-white dark:text-black font-extrabold px-1.5 py-0.5 rounded ml-1">Buy</span>
+          </button>
+        )}
+
         {/* Business Industry Selector */}
         <button
           type="button"
@@ -546,6 +686,19 @@ export default function Home() {
             >
               {currentUser.role}
             </span>
+            <button
+              type="button"
+              onClick={() => setShowChangePasswordModal(true)}
+              className={`px-2.5 py-1 rounded-xl border flex items-center gap-1.5 font-semibold text-xs cursor-pointer transition-colors ${
+                isLight
+                  ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
+                  : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-cyan-300'
+              }`}
+              title="Change Password"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-cyan-400" />
+              <span className="hidden md:inline">Change Password</span>
+            </button>
             <button
               onClick={handleLogout}
               className="px-2.5 py-1 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 font-semibold border border-rose-500/30 cursor-pointer flex items-center gap-1 text-xs"
@@ -827,6 +980,30 @@ export default function Home() {
 
           {/* MULTI-BUSINESS ERP SELECTION HUB MODAL */}
           <BusinessSelectorHub isOpen={showBusinessSelector} onClose={() => setShowBusinessSelector(false)} />
+
+          {/* CHANGE PASSWORD SECURITY MODAL */}
+          <ChangePasswordModal
+            isOpen={showChangePasswordModal}
+            onClose={() => setShowChangePasswordModal(false)}
+            currentUser={currentUser}
+          />
+
+          {/* DOWNLOAD DESKTOP OFFLINE APP MODAL */}
+          <DownloadDesktopModal
+            isOpen={showDownloadModal}
+            onClose={() => setShowDownloadModal(false)}
+          />
+
+          {/* 30-DAY FREE TRIAL UPGRADE MODAL */}
+          <TrialModal
+            isOpen={showTrialModal}
+            onClose={() => setShowTrialModal(false)}
+            currentUser={currentUser}
+            trialInfo={trialInfo}
+            onActivateLicense={handleActivateLicense}
+            onLogout={handleLogout}
+            isForcedLock={false}
+          />
         </div>
 
         {/* GLOBAL INCOMING ORDERS MODAL */}
