@@ -2325,6 +2325,72 @@ export default function AddProductForm({
               </button>
 
               <button
+                type="button"
+                onClick={async () => {
+                  const targetName = unregisteredModal.name;
+                  const targetCode = unregisteredModal.code;
+                  try {
+                    showToast(`⚡ Registering "${targetName}" to catalog...`);
+                    const newProd = await apiClient.post('/products', {
+                      productCode: targetCode || undefined,
+                      name: targetName,
+                      tradePrice: parseFloat(entryTpAmount || '0') || 86,
+                      retailPrice: parseFloat(entryRetail || entryTpAmount || '0') || 100,
+                      costPrice: parseFloat(entryTpAmount || '0') || 86,
+                      category: 'Tablets',
+                      batchNo: entryBatch || 'B-101',
+                    });
+                    if (newProd) {
+                      setProductCatalog((prev) => [newProd, ...prev]);
+                      showToast(`✅ "${newProd.name}" registered & added!`);
+                      setUnregisteredModal({ open: false, name: '', code: '' });
+
+                      const rPrice = parseFloat(entryRetail || newProd.retailPrice || '0');
+                      const tpAmt = parseFloat(entryTpAmount || newProd.tradePrice || '0');
+                      const sPrice = parseFloat(entrySellPrice || entryTpAmount || '0');
+                      const discPct = parseFloat(entryDiscPercent || '0');
+                      const exDiscPct = parseFloat(entryExtraDiscPercent || '0');
+                      const qty = parseInt(entryQty || '1', 10);
+                      const bon = parseInt(entryBonus || '0', 10);
+                      const tax = parseFloat(entryStax || '0');
+                      const unitCost = tpAmt - (tpAmt * exDiscPct) / 100 + tax;
+                      const rowNetTotal = (unitCost * qty).toFixed(2);
+
+                      const newItemObj = {
+                        id: Date.now(),
+                        productId: newProd.id,
+                        code: String(newProd.productCode),
+                        name: newProd.name,
+                        batch: entryBatch || 'B-101',
+                        expiry: formatExpiryToDDMMYYYY(entryExpiry),
+                        retail: rPrice.toFixed(2),
+                        disc: discPct > 0 ? `${discPct}%` : '0',
+                        stp: tpAmt.toFixed(2),
+                        qty1: qty,
+                        qty2: 0,
+                        bon: bon,
+                        stax: tax.toFixed(2),
+                        exDisc: exDiscPct > 0 ? `${exDiscPct}%` : '0',
+                        sellPrice: sPrice.toFixed(2),
+                        net: rowNetTotal,
+                      };
+
+                      setItems((prev) => [...prev, newItemObj]);
+                      setEntryProductCode('');
+                      setEntryName('');
+                      if (refItemSearch.current) refItemSearch.current.focus();
+                    }
+                  } catch (err) {
+                    console.error('Quick register error:', err);
+                    showToast(`❌ Failed: ${err.message || 'Error registering item'}`);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold text-xs shadow-lg shadow-emerald-600/30 transition-all cursor-pointer flex items-center gap-1.5"
+              >
+                <span>⚡ Quick Register & Add to Bill</span>
+              </button>
+
+              <button
                 onClick={() => {
                   const targetName = unregisteredModal.name;
                   const targetCode = unregisteredModal.code;
@@ -2337,7 +2403,7 @@ export default function AddProductForm({
                 }}
                 className="px-5 py-2 rounded-xl bg-gradient-to-r from-cyan-600 to-teal-600 hover:from-cyan-500 hover:to-teal-500 text-white font-extrabold text-xs shadow-lg shadow-cyan-600/30 transition-all cursor-pointer flex items-center gap-1.5"
               >
-                <span>➕ Open Medicine Registration Modal</span>
+                <span>➕ Full Details Modal</span>
               </button>
             </div>
           </div>

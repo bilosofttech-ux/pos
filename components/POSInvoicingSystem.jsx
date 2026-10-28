@@ -2036,6 +2036,70 @@ export default function POSInvoicingSystem({ onNavigateMenu, currentUser, onNavi
     }, 350);
   };
 
+  // Share Sale Invoice directly via WhatsApp to the Customer
+  const handleShareOnWhatsApp = (targetInvoice = generatedInvoice) => {
+    if (!targetInvoice) return;
+
+    let custPhone = '';
+    const custObj = getActiveCustomerObj(targetInvoice.customerCode || targetInvoice.customerAccNo, targetInvoice.customerName);
+    if (custObj && (custObj.contactNo || custObj.phone)) {
+      custPhone = custObj.contactNo || custObj.phone;
+    } else if (targetInvoice.customerPhone || targetInvoice.contactNo) {
+      custPhone = targetInvoice.customerPhone || targetInvoice.contactNo;
+    }
+
+    let cleanPhone = String(custPhone || '').replace(/[^0-9]/g, '');
+    if (cleanPhone.startsWith('03') && cleanPhone.length === 11) {
+      cleanPhone = '92' + cleanPhone.slice(1);
+    }
+
+    if (!cleanPhone || cleanPhone === '03000000000' || cleanPhone === '923000000000') {
+      const entered = window.prompt(
+        `Enter WhatsApp Phone Number for customer "${targetInvoice.customerName || 'Customer'}":\n(e.g. 03001234567 or +923001234567)`
+      );
+      if (!entered || !entered.trim()) return;
+      cleanPhone = entered.replace(/[^0-9]/g, '');
+      if (cleanPhone.startsWith('03') && cleanPhone.length === 11) {
+        cleanPhone = '92' + cleanPhone.slice(1);
+      }
+    }
+
+    const bizName = companyProfile?.name || 'HUZAIFA BROTHERS';
+    const invNo = targetInvoice.invoiceNo || 'INV';
+    const invDate = targetInvoice.date || new Date().toLocaleDateString();
+    const custName = targetInvoice.customerName || 'Valued Customer';
+    const total = parseFloat(targetInvoice.grandTotal || 0).toFixed(2);
+    const paid = parseFloat(targetInvoice.cashReceived || 0).toFixed(2);
+    const due = parseFloat(targetInvoice.unpaidAmount || (targetInvoice.grandTotal - targetInvoice.cashReceived) || 0).toFixed(2);
+
+    let itemsText = '';
+    if (Array.isArray(targetInvoice.items)) {
+      targetInvoice.items.forEach((item, idx) => {
+        const iName = item.name || `Item ${idx + 1}`;
+        const iQty = item.qty || item.quantity || 1;
+        const iPrice = item.price || item.sellPrice || item.retail || item.stp || 0;
+        const iNet = item.net || item.netAmount || (iQty * iPrice);
+        itemsText += `${idx + 1}. *${iName}*\n   Qty: ${iQty} × Rs.${parseFloat(iPrice).toFixed(2)} = Rs.${parseFloat(iNet).toFixed(2)}\n`;
+      });
+    }
+
+    const message = 
+`🧾 *SALE INVOICE #${invNo}*
+🏢 *${bizName}*
+📅 Date: ${invDate}
+👤 Customer: *${custName}*
+────────────────────────
+${itemsText}────────────────────────
+💰 *Total Amount:* Rs. ${total}
+💵 *Paid Amount:* Rs. ${paid}
+${parseFloat(due) > 0 ? `⚠️ *Balance Due:* Rs. ${due}\n` : `✅ *Status:* Paid in Full\n`}────────────────────────
+🙏 *Thank you for your business!*
+📍 ${companyProfile?.address || 'Main Wholesale Market'}${companyProfile?.phone ? `\n📞 ${companyProfile.phone}` : ''}`;
+
+    const waUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
+    window.open(waUrl, '_blank');
+  };
+
   // Dedicated Keyboard Listener for Clear Full Invoice Confirmation Modal (F12 Flow)
   useEffect(() => {
     if (!clearInvoiceConfirmModal.open) return;
@@ -5094,7 +5158,7 @@ export default function POSInvoicingSystem({ onNavigateMenu, currentUser, onNavi
             </div>
 
             {/* Modal Bottom Actions */}
-            <div className="flex items-center justify-between pt-2 border-t border-slate-200">
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200">
               <button
                 type="button"
                 onClick={() => setGeneratedInvoice(null)}
@@ -5103,13 +5167,24 @@ export default function POSInvoicingSystem({ onNavigateMenu, currentUser, onNavi
                 Close Window
               </button>
 
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-2 px-8 py-3 rounded-xl bg-[#0a5c43] hover:bg-[#074734] text-white font-extrabold text-sm shadow-lg shadow-emerald-900/30 transition-all cursor-pointer"
-              >
-                🖨️ Print Invoice ({posPrintFormat === 'laser' ? 'Laser / A4 PDF' : '80mm Thermal'})
-              </button>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => handleShareOnWhatsApp(generatedInvoice)}
+                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-500 hover:to-green-500 text-white font-black text-sm shadow-lg shadow-emerald-700/30 transition-all cursor-pointer"
+                >
+                  <span className="text-base">💬</span>
+                  <span>Share on WhatsApp</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-2 px-8 py-3 rounded-xl bg-[#0a5c43] hover:bg-[#074734] text-white font-extrabold text-sm shadow-lg shadow-emerald-900/30 transition-all cursor-pointer"
+                >
+                  🖨️ Print Invoice ({posPrintFormat === 'laser' ? 'Laser / A4 PDF' : '80mm Thermal'})
+                </button>
+              </div>
             </div>
           </div>
         </div>

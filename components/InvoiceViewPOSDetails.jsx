@@ -387,6 +387,69 @@ export default function InvoiceViewPOSDetails({ themeMode = 'light', isLight: pr
     loadInvoiceObject(invoicesList[newIdx], newIdx);
   }, [currentIndex, invoicesList, loadInvoiceObject]);
 
+  // Share invoice directly via WhatsApp to Customer
+  const handleShareOnWhatsApp = (targetInvoice = currentInvoice) => {
+    if (!targetInvoice) return;
+
+    let custPhone = '';
+    if (targetInvoice.customer && (targetInvoice.customer.contactNo || targetInvoice.customer.contact || targetInvoice.customer.phone)) {
+      custPhone = targetInvoice.customer.contactNo || targetInvoice.customer.contact || targetInvoice.customer.phone;
+    } else if (targetInvoice.contactNo || targetInvoice.phone) {
+      custPhone = targetInvoice.contactNo || targetInvoice.phone;
+    }
+
+    let cleanPhone = String(custPhone || '').replace(/[^0-9]/g, '');
+    if (cleanPhone.startsWith('03') && cleanPhone.length === 11) {
+      cleanPhone = '92' + cleanPhone.slice(1);
+    }
+
+    if (!cleanPhone || cleanPhone === '03000000000' || cleanPhone === '923000000000') {
+      const entered = window.prompt(
+        `Enter WhatsApp Phone Number for customer "${targetInvoice.customerName || targetInvoice.customer?.name || 'Customer'}":\n(e.g. 03001234567 or +923001234567)`
+      );
+      if (!entered || !entered.trim()) return;
+      cleanPhone = entered.replace(/[^0-9]/g, '');
+      if (cleanPhone.startsWith('03') && cleanPhone.length === 11) {
+        cleanPhone = '92' + cleanPhone.slice(1);
+      }
+    }
+
+    const bizName = companyProfile?.name || 'HUZAIFA BROTHERS';
+    const invNo = targetInvoice.invoiceNo || 'INV';
+    const invDate = targetInvoice.invoiceDate ? new Date(targetInvoice.invoiceDate).toLocaleDateString() : (targetInvoice.date || new Date().toLocaleDateString());
+    const custName = targetInvoice.customerName || targetInvoice.customer?.name || 'Valued Customer';
+    const total = parseFloat(targetInvoice.totalAmount || targetInvoice.grandTotal || 0).toFixed(2);
+    const paid = parseFloat(targetInvoice.paidAmount || targetInvoice.cashReceived || total).toFixed(2);
+    const due = Math.max(0, parseFloat(total) - parseFloat(paid)).toFixed(2);
+
+    let itemsText = '';
+    if (Array.isArray(targetInvoice.items)) {
+      targetInvoice.items.forEach((item, idx) => {
+        const iName = item.product?.name || item.name || `Item ${idx + 1}`;
+        const iQty = item.quantity || item.qty || 1;
+        const iPrice = item.stp || item.price || item.retailPrice || 0;
+        const iNet = item.netAmount || item.net || (iQty * iPrice);
+        itemsText += `${idx + 1}. *${iName}*\n   Qty: ${iQty} × Rs.${parseFloat(iPrice).toFixed(2)} = Rs.${parseFloat(iNet).toFixed(2)}\n`;
+      });
+    }
+
+    const message = 
+`🧾 *SALE INVOICE #${invNo}*
+🏢 *${bizName}*
+📅 Date: ${invDate}
+👤 Customer: *${custName}*
+────────────────────────
+${itemsText}────────────────────────
+💰 *Total Amount:* Rs. ${total}
+💵 *Paid Amount:* Rs. ${paid}
+${parseFloat(due) > 0 ? `⚠️ *Balance Due:* Rs. ${due}\n` : `✅ *Status:* Paid in Full\n`}────────────────────────
+🙏 *Thank you for your business!*
+📍 ${companyProfile?.address || 'Main Wholesale Market'}${companyProfile?.phone ? `\n📞 ${companyProfile.phone}` : ''}`;
+
+    const waUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
+    window.open(waUrl, '_blank');
+  };
+
   // Handle Edit Bill (F2 shortcut or Edit button) -> Load current invoice into Window 1 POS Invoicing System
   const handleEditInvoice = useCallback(() => {
     if (!currentInvoice || !currentInvoice.id) {
@@ -831,6 +894,16 @@ export default function InvoiceViewPOSDetails({ themeMode = 'light', isLight: pr
                   >
                     <RefreshCw className="w-4 h-4 text-cyan-400" />
                     <span>Refresh List</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleShareOnWhatsApp(currentInvoice)}
+                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-500 hover:to-green-500 text-white font-extrabold text-xs shadow-md shadow-emerald-600/20 cursor-pointer flex items-center gap-2 border border-emerald-400 transition-all"
+                    title="Share this invoice directly via WhatsApp to Customer"
+                  >
+                    <span className="text-sm">💬</span>
+                    <span>Share WhatsApp</span>
                   </button>
 
                   <button

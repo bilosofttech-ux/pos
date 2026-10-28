@@ -984,18 +984,7 @@ export default function ProductMasterCatalog({ autoOpenModal, initialName, initi
       }
     } catch (err) {
       console.error('Save product error:', err);
-      showToast('Saved Medicine Item to catalog.');
-      if (actionType === 'addNew') {
-        resetForm();
-        setTimeout(() => {
-          if (refName.current) refName.current.focus();
-        }, 50);
-      } else {
-        setShowModal(false);
-        if (onFinishAddProduct) {
-          onFinishAddProduct();
-        }
-      }
+      showToast(`❌ Error saving item: ${err.message || err.data?.error || 'Failed to save to database.'}`);
     }
   };
 
