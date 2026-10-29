@@ -16,7 +16,7 @@ const safeStorage = {
 };
 
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Pill,
   FileText,
@@ -58,6 +58,8 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
   const [timeStr, setTimeStr] = useState('');
   const [dateStr, setDateStr] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('all');
+  const searchInputRef = useRef(null);
   const [isDarkMode, setIsDarkMode] = useState(() => {
     return safeStorage.getItem('pos_theme') === 'dark';
   });
@@ -221,6 +223,21 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
     return () => clearInterval(interval);
   }, []);
 
+  // Quick Search Shortcut (Ctrl+K or Cmd+K)
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+      if (e.key === 'Escape' && searchQuery) {
+        setSearchQuery('');
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [searchQuery]);
+
   // Check if current user has view permission for a specific module (dynamic & robust)
   const hasModuleAccess = (reqModule) => {
     if (!currentUser) return true;
@@ -251,10 +268,11 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
     {
       id: 'company-master',
       num: '1',
+      category: 'settings',
       reqModule: 'Settings',
       tag: 'STORE SETUP',
       title: 'Store Info & Settings',
-      subtitle: `${bizConfig.name} profile, logo, store phone, address & print bill header`,
+      subtitle: 'Store profile, phone, address, logo, and receipt print header',
       badgeText: 'Store Profile',
       icon: Building2,
       iconColor: 'text-cyan-400',
@@ -263,10 +281,11 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
     {
       id: 'users-roles',
       num: '2',
+      category: 'settings',
       reqModule: 'Settings',
       tag: 'USERS',
       title: 'Users & Passwords',
-      subtitle: 'Add staff members, cashiers, salesmen & set system login passwords',
+      subtitle: 'Add cashiers and staff members, and set login passwords',
       badgeText: 'User Security',
       icon: Shield,
       iconColor: 'text-emerald-400',
@@ -275,11 +294,12 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
     {
       id: 'product-master',
       num: '3',
+      category: 'stock',
       reqModule: ['Inventory', 'Purchases'],
-      tag: 'MEDICINE LIST',
-      title: 'Medicine List & Prices',
-      subtitle: `View all ${bizConfig.fieldLabels?.itemName || 'products'}, categories, prices, formulas & bulk Excel/CSV import`,
-      badgeText: 'Medicine Catalog',
+      tag: 'ITEMS LIST',
+      title: 'All Items & Prices',
+      subtitle: 'View your item list, update selling prices, and import from Excel',
+      badgeText: 'Item Catalog',
       icon: Package,
       iconColor: 'text-rose-400',
       iconBg: 'bg-rose-950/90 border-rose-700/60',
@@ -287,10 +307,11 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
     {
       id: 'inventory-master',
       num: '4',
+      category: 'stock',
       reqModule: 'Inventory',
       tag: 'STOCK',
       title: 'Current Stock & Alerts',
-      subtitle: `${bizConfig.name} available stock quantity, low stock warnings & stock balance`,
+      subtitle: 'Check available stock quantities, low stock warnings, and expiry',
       badgeText: 'Live Stock',
       icon: AlertTriangle,
       iconColor: 'text-amber-400',
@@ -299,10 +320,11 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
     {
       id: 'sale-invoice',
       num: '5',
+      category: 'sales',
       reqModule: 'Sales',
       tag: 'NEW SALE',
       title: 'New Sale / Counter Bill',
-      subtitle: `Create quick ${bizConfig.shortName} sale bills, customer checkout & print receipts`,
+      subtitle: 'Create customer sale bills, scan barcodes, and print receipts',
       badgeText: 'POS Counter',
       icon: Receipt,
       iconColor: 'text-slate-200',
@@ -311,11 +333,12 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
     {
       id: 'customers-vendors',
       num: '6',
+      category: 'accounts',
       reqModule: ['Customers', 'Suppliers'],
       tag: 'CONTACTS',
       title: 'Customers & Suppliers',
-      subtitle: `Save customer phone numbers & ${bizConfig.shortName} supplier vendors`,
-      badgeText: 'Customer / Vendor Directory',
+      subtitle: 'Save customer phone numbers and supplier distributor contacts',
+      badgeText: 'Contacts',
       icon: Store,
       iconColor: 'text-amber-400',
       iconBg: 'bg-slate-800/90 border-slate-700/60',
@@ -323,11 +346,12 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
     {
       id: 'add-product',
       num: '7',
+      category: 'stock',
       reqModule: 'Purchases',
       tag: 'BUY STOCK',
-      title: 'Add New Medicine / Stock In',
-      subtitle: `Add new ${bizConfig.shortName} item, purchase prices & vendor bill stock entries`,
-      badgeText: 'Stock In Entry',
+      title: 'Add New Stock / Stock In',
+      subtitle: 'Enter supplier purchase bills and add new stock into inventory',
+      badgeText: 'Stock In',
       icon: Package,
       iconColor: 'text-rose-500',
       iconBg: 'bg-slate-800/90 border-slate-700/60',
@@ -335,11 +359,12 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
     {
       id: 'view-invoice',
       num: '8',
+      category: 'sales',
       reqModule: ['Sales', 'Reports'],
       tag: 'SALES HISTORY',
       title: 'Sale History & Bills',
-      subtitle: `Search & inspect past ${bizConfig.shortName} sale bills by bill number or date`,
-      badgeText: 'Past Bills Search',
+      subtitle: 'Search past customer bills by bill number or date, and reprint',
+      badgeText: 'Past Bills',
       icon: Search,
       iconColor: 'text-sky-400',
       iconBg: 'bg-slate-800/90 border-slate-700/60',
@@ -347,11 +372,12 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
     {
       id: 'stock-card',
       num: '9',
+      category: 'stock',
       reqModule: ['Purchases', 'Inventory'],
       tag: 'PURCHASES',
-      title: 'Stock Purchases Record',
-      subtitle: `Live ${bizConfig.shortName} stock valuation & vendor purchase history ledger`,
-      badgeText: 'Purchase Record',
+      title: 'Purchase History Record',
+      subtitle: 'View all past supplier purchase bills and total purchase cost',
+      badgeText: 'Purchases',
       icon: BarChart3,
       iconColor: 'text-emerald-400',
       iconBg: 'bg-slate-800/90 border-slate-700/60',
@@ -359,10 +385,11 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
     {
       id: 'daily-sale',
       num: '10',
+      category: 'sales',
       reqModule: 'Reports',
-      tag: 'REPORTS',
-      title: 'Daily Sales Report',
-      subtitle: `Today's ${bizConfig.shortName} total sales summary, cash collected & profit report`,
+      tag: 'DAILY REPORT',
+      title: 'Daily Sales & Profit',
+      subtitle: `Today's total sales, cash collected, expenses, and net profit`,
       badgeText: 'Daily Summary',
       icon: Calendar,
       iconColor: 'text-rose-400',
@@ -371,11 +398,12 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
     {
       id: 'accounts-aging',
       num: '11',
+      category: 'accounts',
       reqModule: 'Accounts',
       tag: 'KHATA / LEDGER',
-      title: 'Customer & Vendor Khata',
-      subtitle: 'Customer credit balances, vendor payment ledgers & payment receipts',
-      badgeText: 'Accounts & Khata',
+      title: 'Customer & Supplier Khata',
+      subtitle: 'Track customer credit balances (Udhar) and payments owed to suppliers',
+      badgeText: 'Khata Book',
       icon: Landmark,
       iconColor: 'text-blue-400',
       iconBg: 'bg-blue-950/90 border-blue-700/60',
@@ -383,11 +411,12 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
     {
       id: 'supplier-claims',
       num: '12',
+      category: 'stock',
       reqModule: ['Purchases', 'Inventory'],
       tag: 'RETURNS',
-      title: 'Expired Stock & Returns',
-      subtitle: 'Return expired or damaged medicine to suppliers & claim refunds',
-      badgeText: 'Stock Returns',
+      title: 'Damaged & Expired Returns',
+      subtitle: 'Return expired or damaged stock to suppliers for refunds or credit',
+      badgeText: 'Returns',
       icon: RotateCcw,
       iconColor: 'text-amber-400',
       iconBg: 'bg-amber-950/90 border-amber-700/60',
@@ -395,11 +424,12 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
     {
       id: 'hr-payroll',
       num: '13',
+      category: 'settings',
       reqModule: ['Settings', 'Reports', 'Accounting'],
-      tag: 'SALARIES',
+      tag: 'STAFF',
       title: 'Staff Salaries & Attendance',
-      subtitle: 'Track staff attendance, monthly salaries, advances & salary slips',
-      badgeText: 'Staff Payroll',
+      subtitle: 'Track staff attendance, monthly salaries, advances, and pay slips',
+      badgeText: 'Staff',
       icon: Users,
       iconColor: 'text-indigo-400',
       iconBg: 'bg-indigo-950/90 border-indigo-700/60',
@@ -407,11 +437,12 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
     {
       id: 'barcode-generator',
       num: '14',
+      category: 'stock',
       reqModule: ['Inventory', 'Purchases'],
       tag: 'BARCODES',
       title: 'Barcode Sticker Printer',
-      subtitle: `Print custom ${bizConfig.shortName} price stickers & barcodes for medicines`,
-      badgeText: 'Sticker Printing',
+      subtitle: 'Print price stickers and barcode tags to stick on products',
+      badgeText: 'Barcodes',
       icon: Barcode,
       iconColor: 'text-teal-400',
       iconBg: 'bg-teal-950/90 border-teal-700/60',
@@ -419,11 +450,12 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
     {
       id: 'item-search',
       num: '15',
+      category: 'sales',
       reqModule: ['Sales', 'Reports', 'Inventory'],
-      tag: 'ITEM HISTORY',
-      title: 'Item Sales History & Search',
-      subtitle: `Search item sales history: who bought, invoice #, customer name & date filters (Month wise, Specific date onwards)`,
-      badgeText: 'Item Sales Search',
+      tag: 'ITEM SEARCH',
+      title: 'Item Sales History',
+      subtitle: 'Search which customers bought a specific item and on what dates',
+      badgeText: 'Item Search',
       icon: Search,
       iconColor: 'text-purple-400',
       iconBg: 'bg-purple-950/90 border-purple-700/60',
@@ -431,11 +463,12 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
     {
       id: 'fixed-assets',
       num: '16',
+      category: 'accounts',
       reqModule: ['Accounts', 'Reports', 'Settings'],
-      tag: 'ASSETS & WORTH',
-      title: 'Store Fixed Assets & Net Worth',
-      subtitle: 'Track physical store assets (ACs, chairs, laptops), live depreciation & total business valuation',
-      badgeText: 'Assets & Net Worth',
+      tag: 'ASSETS',
+      title: 'Store Assets & Equipment',
+      subtitle: 'Track store equipment (ACs, computers, furniture) and total shop value',
+      badgeText: 'Assets',
       icon: Building2,
       iconColor: 'text-cyan-400',
       iconBg: 'bg-cyan-950/90 border-cyan-700/60',
@@ -443,11 +476,12 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
     {
       id: 'exit',
       num: '17',
+      category: 'settings',
       reqModule: null,
       tag: 'EXIT',
-      title: 'Logout',
-      subtitle: 'Safely exit current user session',
-      badgeText: 'Session',
+      title: 'Log Out',
+      subtitle: 'Safely sign out from this counter and exit session',
+      badgeText: 'Logout',
       icon: LogOut,
       iconColor: 'text-rose-500',
       iconBg: 'bg-slate-800/90 border-slate-700/60',
@@ -458,13 +492,19 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
     // 1. Completely hide / remove cards that the user is restricted from viewing
     if (!hasModuleAccess(card.reqModule, card.id)) return false;
 
-    // 2. Search query filter
+    // 2. Category filter (when not actively searching)
+    if (!searchQuery && selectedCategory !== 'all' && card.category !== selectedCategory) {
+      return false;
+    }
+
+    // 3. Search query filter
     if (!searchQuery) return true;
+    const q = searchQuery.toLowerCase();
     return (
-      card.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      card.subtitle.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      card.tag.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      card.num.includes(searchQuery)
+      card.title.toLowerCase().includes(q) ||
+      card.subtitle.toLowerCase().includes(q) ||
+      card.tag.toLowerCase().includes(q) ||
+      card.num.includes(q)
     );
   });
 
@@ -513,7 +553,7 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
                 </span>
               </div>
               <p className={`text-[11px] font-mono ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                {companyInfo.tagline || 'Leading Pharmaceutical Distributors'}
+                {companyInfo.tagline || 'Point of Sale & Business System'}
               </p>
             </div>
           </div>
@@ -522,10 +562,11 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
           <div className="hidden lg:flex items-center max-w-sm w-full relative">
             <Search className={`w-4 h-4 absolute left-3.5 ${isDarkMode ? 'text-slate-400' : 'text-slate-400'}`} />
             <input
+              ref={searchInputRef}
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search modules (e.g. Sale, Stock, Khata)..."
+              placeholder="Search menu (e.g. Sale, Stock, Khata)..."
               className={`w-full pl-9 pr-8 py-2 rounded-xl border text-xs font-mono transition-all focus:outline-none focus:ring-2 ${isDarkMode
                   ? 'border-slate-700/80 bg-[#0a1224] text-white placeholder-slate-500 focus:ring-cyan-500/40 focus:border-cyan-500/60'
                   : 'border-slate-300 bg-slate-50 text-slate-900 placeholder-slate-400 focus:ring-cyan-600 focus:bg-white'
@@ -684,14 +725,18 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
         </header>
 
         {/* Main Menu Modules Grid */}
-        <main className="flex-1 p-6 max-w-7xl mx-auto w-full space-y-6">
-          <div className="flex items-center justify-between">
+        <main className="flex-1 p-6 max-w-7xl mx-auto w-full space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <h2 className={`text-lg font-black tracking-wide uppercase font-mono flex items-center gap-2 ${isDarkMode ? 'text-cyan-300' : 'text-cyan-900'
-                }`}>
+              <h2 className={`text-xl font-extrabold tracking-tight flex items-center gap-2.5 ${
+                isDarkMode ? 'text-white' : 'text-slate-900'
+              }`}>
                 <Sparkles className={`w-5 h-5 ${isDarkMode ? 'text-cyan-400' : 'text-cyan-600'}`} />
-                <span>ERP NAVIGATION MODULES</span>
+                <span>Main Menu</span>
               </h2>
+              <p className={`text-xs mt-0.5 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                Choose an action below to manage sales, stock, contacts, or reports
+              </p>
             </div>
 
             <div className="flex items-center gap-3">
@@ -715,71 +760,129 @@ export default function WelcomeMenu({ onSelectModule, currentUser, onLogout, onO
                 </span>
               </button>
 
-              <div className={`flex items-center gap-2 text-xs font-mono px-3 py-1.5 rounded-xl border ${isDarkMode
-                  ? 'text-emerald-400 bg-emerald-950/60 border-emerald-800/80'
+              <div className={`flex items-center gap-2 text-xs px-3 py-1.5 rounded-xl border ${
+                isDarkMode
+                  ? 'text-emerald-400 bg-emerald-950/60 border-emerald-800/80 font-medium'
                   : 'text-emerald-800 bg-emerald-50 border-emerald-300 font-bold shadow-xs'
-                }`}>
-                <CheckCircle2 className={`w-4 h-4 ${isDarkMode ? 'text-emerald-400' : 'text-emerald-600'}`} />
-                <span>Real-Time Role Sync Active</span>
+              }`}>
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                <span>System Online</span>
               </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {filteredCards.map((card) => {
-              const IconComp = card.icon;
-
+          {/* Category Filter Tabs */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+            {[
+              { id: 'all', label: 'All Modules' },
+              { id: 'sales', label: 'Billing & Sales' },
+              { id: 'stock', label: 'Stock & Items' },
+              { id: 'accounts', label: 'Khata & Contacts' },
+              { id: 'settings', label: 'Settings & Staff' },
+            ].map((tab) => {
+              const isSelected = selectedCategory === tab.id;
               return (
-                <div
-                  key={card.id}
-                  onClick={() => {
-                    if (card.id === 'exit') {
-                      onLogout();
-                    } else {
-                      onSelectModule(card.id);
-                    }
-                  }}
-                  className={`group relative rounded-2xl border backdrop-blur-md p-5 transition-all duration-300 flex flex-col justify-between overflow-hidden cursor-pointer ${
-                    isDarkMode
-                      ? 'border-cyan-500/20 hover:border-cyan-400/80 bg-gradient-to-br from-[#0c1427]/90 via-[#0a101f]/85 to-[#070c18]/90 shadow-[0_4px_20px_rgba(0,0,0,0.5)] hover:shadow-[0_8px_30px_rgba(6,182,212,0.25)]'
-                      : 'border-slate-200/90 hover:border-cyan-500 bg-white/95 shadow-md hover:shadow-xl'
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setSelectedCategory(tab.id)}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 border ${
+                    isSelected
+                      ? (isDarkMode
+                          ? 'bg-cyan-500 text-slate-950 border-cyan-400 shadow-md shadow-cyan-500/20'
+                          : 'bg-cyan-700 text-white border-cyan-700 shadow-xs')
+                      : (isDarkMode
+                          ? 'bg-slate-900/80 text-slate-300 border-slate-800 hover:bg-slate-800 hover:text-white'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900')
                   }`}
                 >
-
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <div className={`w-12 h-12 rounded-2xl ${card.iconBg} border flex items-center justify-center shadow-lg group-hover:scale-105 transition-transform`}>
-                        <IconComp className={`w-6 h-6 ${card.iconColor}`} />
-                      </div>
-                      <div>
-                        <span className={`text-[10px] font-mono font-extrabold uppercase tracking-wider ${isDarkMode ? 'text-cyan-400' : 'text-cyan-700'
-                          }`}>
-                          {card.tag}
-                        </span>
-                        <h3 className={`text-base font-black transition-colors ${isDarkMode ? 'text-white group-hover:text-cyan-300' : 'text-slate-900 group-hover:text-cyan-700'
-                          }`}>
-                          {card.title}
-                        </h3>
-                      </div>
-                    </div>
-                  </div>
-
-                  <p className={`text-xs font-sans mt-4 line-clamp-2 ${isDarkMode ? 'text-slate-400' : 'text-slate-600 font-medium'
-                    }`}>
-                    {card.subtitle}
-                  </p>
-
-                  <div className={`mt-5 pt-3 border-t flex items-center justify-end text-xs font-mono ${isDarkMode ? 'border-slate-800/80' : 'border-slate-200'
-                    }`}>
-                    <div className={`flex items-center gap-1 group-hover:translate-x-1 transition-transform font-bold ${isDarkMode ? 'text-cyan-400' : 'text-cyan-700'}`}>
-                      <span>Open</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </div>
-                  </div>
-                </div>
+                  {tab.label}
+                </button>
               );
             })}
           </div>
+
+          {/* Grid or Empty Search State */}
+          {filteredCards.length === 0 ? (
+            <div className={`p-12 text-center rounded-2xl border ${
+              isDarkMode ? 'bg-slate-900/50 border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'
+            }`}>
+              <Search className="w-8 h-8 mx-auto mb-2 opacity-40" />
+              <p className="font-semibold text-sm">No modules found matching &ldquo;{searchQuery}&rdquo;</p>
+              <button
+                onClick={() => { setSearchQuery(''); setSelectedCategory('all'); }}
+                className="mt-3 px-3 py-1.5 text-xs font-bold rounded-lg bg-cyan-600 text-white hover:bg-cyan-500 cursor-pointer"
+              >
+                Clear Search
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {filteredCards.map((card) => {
+                const IconComp = card.icon;
+
+                return (
+                  <div
+                    key={card.id}
+                    onClick={() => {
+                      if (card.id === 'exit') {
+                        onLogout();
+                      } else {
+                        onSelectModule(card.id);
+                      }
+                    }}
+                    className={`group relative rounded-2xl border p-5 transition-all duration-200 flex flex-col justify-between overflow-hidden cursor-pointer ${
+                      isDarkMode
+                        ? 'border-slate-800/80 hover:border-cyan-500/60 bg-gradient-to-br from-[#0c1427]/90 via-[#0a101f]/85 to-[#070c18]/90 shadow-md hover:shadow-lg hover:shadow-cyan-950/30 hover:-translate-y-0.5'
+                        : 'border-slate-200/90 hover:border-cyan-500/70 bg-white shadow-xs hover:shadow-md hover:-translate-y-0.5'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-start gap-3.5">
+                        <div className={`w-11 h-11 rounded-xl ${card.iconBg} border flex items-center justify-center shrink-0 shadow-xs group-hover:scale-105 transition-transform`}>
+                          <IconComp className={`w-5 h-5 ${card.iconColor}`} />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <span className={`text-[10px] font-bold uppercase tracking-wider block ${
+                            isDarkMode ? 'text-cyan-400' : 'text-cyan-700'
+                          }`}>
+                            {card.tag}
+                          </span>
+                          <h3 className={`text-sm font-bold mt-0.5 leading-snug transition-colors ${
+                            isDarkMode ? 'text-white group-hover:text-cyan-300' : 'text-slate-900 group-hover:text-cyan-700'
+                          }`}>
+                            {card.title}
+                          </h3>
+                        </div>
+                      </div>
+
+                      <p className={`text-xs mt-3 line-clamp-2 leading-relaxed ${
+                        isDarkMode ? 'text-slate-400' : 'text-slate-500'
+                      }`}>
+                        {card.subtitle}
+                      </p>
+                    </div>
+
+                    <div className={`mt-4 pt-3 border-t flex items-center justify-between text-xs ${
+                      isDarkMode ? 'border-slate-800/80' : 'border-slate-100'
+                    }`}>
+                      <span className={`text-[10px] font-semibold ${
+                        isDarkMode ? 'text-slate-500' : 'text-slate-400'
+                      }`}>
+                        #{card.num}
+                      </span>
+                      <div className={`flex items-center gap-1 group-hover:translate-x-1 transition-transform font-bold text-xs ${
+                        isDarkMode ? 'text-cyan-400' : 'text-cyan-700'
+                      }`}>
+                        <span>Open</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </main>
 
         {/* Professional Footer Bar */}
