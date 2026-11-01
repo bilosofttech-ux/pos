@@ -3,15 +3,34 @@
 const safeStorage = {
   getItem: (key) => {
     if (typeof window === 'undefined') return null;
-    try { return localStorage.getItem(key); } catch (e) { return null; }
+    try {
+      if (key === 'pos_current_user') {
+        return sessionStorage.getItem(key);
+      }
+      return localStorage.getItem(key);
+    } catch (e) { return null; }
   },
   setItem: (key, val) => {
     if (typeof window === 'undefined') return;
-    try { localStorage.setItem(key, val); } catch (e) {}
+    try {
+      if (key === 'pos_current_user') {
+        sessionStorage.setItem(key, val);
+        try { localStorage.removeItem(key); } catch (err) {}
+        return;
+      }
+      localStorage.setItem(key, val);
+    } catch (e) {}
   },
   removeItem: (key) => {
     if (typeof window === 'undefined') return;
-    try { localStorage.removeItem(key); } catch (e) {}
+    try {
+      if (key === 'pos_current_user') {
+        sessionStorage.removeItem(key);
+        try { localStorage.removeItem(key); } catch (err) {}
+        return;
+      }
+      localStorage.removeItem(key);
+    } catch (e) {}
   }
 };
 
@@ -68,6 +87,7 @@ export default function Home() {
   const [showDownloadModal, setShowDownloadModal] = useState(false);
   const [showTrialModal, setShowTrialModal] = useState(false);
   const [isLicensed, setIsLicensed] = useState(false);
+  const [, setTrialTick] = useState(0);
 
   // Check if current URL is the standalone customer order portal
   const [isOrderPortalMode, setIsOrderPortalMode] = useState(false);
@@ -79,10 +99,18 @@ export default function Home() {
         const urlParams = new URLSearchParams(window.location.search);
         if (urlParams.get('view') === 'website') return 'website';
         if (urlParams.get('view') === 'app') return 'app';
-        const savedMode = safeStorage.getItem('pos_view_mode');
-        if (savedMode) return savedMode;
-        const user = safeStorage.getItem('pos_current_user');
-        return user ? 'app' : 'website';
+
+        // Check if user has previously visited the POS / onboarded / created account
+        const hasOnboarded = localStorage.getItem('pos_has_onboarded') === 'true';
+        const hasUserSession = sessionStorage.getItem('pos_current_user');
+
+        // Returning user: redirect directly to App / Sign-in screen!
+        if (hasOnboarded || hasUserSession) {
+          return 'app';
+        }
+
+        // First-time visitor: redirect to website landing page
+        return 'website';
       } catch (e) {
         return 'website';
       }
@@ -156,9 +184,16 @@ export default function Home() {
     } catch (e) {}
 
     try {
+      // Purge any stale localStorage login sessions from older versions
+      localStorage.removeItem('pos_current_user');
       const savedUser = safeStorage.getItem('pos_current_user');
       if (savedUser) setCurrentUser(JSON.parse(savedUser));
     } catch (e) {}
+
+    // Real-time trial countdown timer (ticks every 30 seconds to recalculate remaining days live)
+    const trialInterval = setInterval(() => {
+      setTrialTick((prev) => prev + 1);
+    }, 30000);
 
     try {
       const savedWin = safeStorage.getItem('pos_active_window');
@@ -178,6 +213,19 @@ export default function Home() {
 
     setActiveBusiness(getActiveBusinessConfig());
   }, []);
+
+  // Synchronize official tamper-proof trial & license status with MySQL backend
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    apiClient
+      .get(`/users/trial-status?userId=${currentUser.id}`)
+      .then((res) => {
+        if (res && res.isLicensed) {
+          setIsLicensed(true);
+        }
+      })
+      .catch(() => null);
+  }, [currentUser?.id]);
 
   // Sync mainViewMode to localStorage
   useEffect(() => {
@@ -284,6 +332,9 @@ export default function Home() {
   const handleLoginSuccess = (userObj) => {
     setCurrentUser(userObj);
     safeStorage.setItem('pos_current_user', JSON.stringify(userObj));
+    if (typeof window !== 'undefined') {
+      try { localStorage.setItem('pos_has_onboarded', 'true'); } catch (e) {}
+    }
     setShowLoginModal(false);
     setMainViewMode('app');
     setActiveWindow('menu');
@@ -309,16 +360,16 @@ export default function Home() {
     }
   };
 
-  // 30-Day Free Trial Evaluation Helper
+  // 30-Day Free Trial Real-Time Evaluation Helper
   const getTrialInfo = () => {
-    if (!currentUser) return { daysRemaining: 30, isExpired: false, isLicensed: false };
+    if (!currentUser) return { daysRemaining: 30, elapsedDays: 0, totalDays: 30, isExpired: false, isLicensed: false };
 
     const userLicensed =
       isLicensed ||
       currentUser.isLicensed ||
       (typeof window !== 'undefined' && safeStorage.getItem(`pos_licensed_${currentUser.id}`) === 'true');
     if (userLicensed) {
-      return { daysRemaining: 999, isExpired: false, isLicensed: true };
+      return { daysRemaining: 999, elapsedDays: 0, totalDays: 30, isExpired: false, isLicensed: true };
     }
 
     let startTimestamp = null;
@@ -335,18 +386,41 @@ export default function Home() {
       }
     }
 
-    const elapsedDays = Math.floor((Date.now() - startTimestamp) / (1000 * 60 * 60 * 24));
-    const daysRemaining = Math.max(0, 30 - elapsedDays);
-    const isExpired = daysRemaining <= 0;
+    const MS_PER_DAY = 1000 * 60 * 60 * 24;
+    const trialDurationMs = 30 * MS_PER_DAY;
+    const expiresAtMs = startTimestamp + trialDurationMs;
+    const msRemaining = expiresAtMs - Date.now();
 
-    return { daysRemaining, isExpired, isLicensed: false };
+    // Deducts each day gone in real time
+    const daysRemaining = Math.max(0, Math.ceil(msRemaining / MS_PER_DAY));
+    const elapsedDays = Math.min(30, Math.max(0, 30 - daysRemaining));
+    const isExpired = msRemaining <= 0;
+
+    return { daysRemaining, elapsedDays, totalDays: 30, isExpired, isLicensed: false };
   };
 
-  const handleActivateLicense = (key) => {
+  const handleLaunchApp = () => {
+    if (typeof window !== 'undefined') {
+      try { localStorage.setItem('pos_has_onboarded', 'true'); } catch (e) {}
+    }
+    const trial = getTrialInfo();
+    if (trial.isExpired) {
+      setShowTrialModal(true);
+      return;
+    }
+    setMainViewMode('app');
+  };
+
+  const handleActivateLicense = (key, updatedUser = null) => {
     if (!currentUser) return;
     safeStorage.setItem(`pos_licensed_${currentUser.id}`, 'true');
     safeStorage.setItem(`pos_license_key_${currentUser.id}`, key);
     setIsLicensed(true);
+    if (updatedUser) {
+      const merged = { ...currentUser, ...updatedUser, isLicensed: true };
+      setCurrentUser(merged);
+      safeStorage.setItem('pos_current_user', JSON.stringify(merged));
+    }
   };
 
   // Check module permission helper
@@ -558,28 +632,76 @@ export default function Home() {
     );
   }
 
-  // 3. 30-Day Free Trial Check & Lock Screen
+  // 3. 30-Day Free Trial Real-Time Check
   const trialInfo = getTrialInfo();
-  if (trialInfo.isExpired) {
-    return (
-      <TrialModal
-        isOpen={true}
-        isForcedLock={true}
-        currentUser={currentUser}
-        trialInfo={trialInfo}
-        onActivateLicense={handleActivateLicense}
-        onLogout={handleLogout}
-      />
-    );
-  }
 
-  // 4. High-Converting Modern SaaS Website View (for logged-in user who toggles to website view)
-  if (mainViewMode === 'website' && !showLoginModal) {
+  // Top Real-Time Trial Banner
+  const renderTrialTopBanner = () => {
+    if (!currentUser || trialInfo.isLicensed) return null;
+
+    return (
+      <div
+        className={`w-full py-2.5 px-4 text-xs font-semibold flex flex-wrap items-center justify-between gap-3 border-b sticky top-0 z-50 transition-all select-none ${
+          trialInfo.isExpired
+            ? 'bg-rose-950/95 border-rose-700/80 text-rose-100 shadow-md backdrop-blur-md'
+            : 'bg-gradient-to-r from-amber-950/90 via-orange-950/90 to-slate-950 border-amber-600/60 text-amber-100 shadow-sm backdrop-blur-md'
+        }`}
+      >
+        <div className="flex items-center gap-2.5 max-w-3xl">
+          <div
+            className={`p-1.5 rounded-lg shrink-0 ${
+              trialInfo.isExpired ? 'bg-rose-600/30 text-rose-300' : 'bg-amber-500/20 text-amber-300'
+            }`}
+          >
+            {trialInfo.isExpired ? (
+              <Lock className="w-4 h-4 text-rose-400 animate-pulse" />
+            ) : (
+              <Clock className="w-4 h-4 text-amber-400" />
+            )}
+          </div>
+          <div>
+            <span className="font-extrabold uppercase tracking-wide mr-1.5">
+              {trialInfo.isExpired ? '⚠️ 30-Day Free Trial Expired:' : '⏰ 30-Day Free Trial Active:'}
+            </span>
+            <span className="text-slate-200">
+              {trialInfo.isExpired
+                ? 'Your 30-day evaluation period has ended. You are viewing the website. Access to POS software is locked.'
+                : `${trialInfo.daysRemaining} day${trialInfo.daysRemaining === 1 ? '' : 's'} remaining (${trialInfo.elapsedDays} of 30 days completed) — Private Cloud Workspace.`}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowTrialModal(true)}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-sm ${
+              trialInfo.isExpired
+                ? 'bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white'
+                : 'bg-gradient-to-r from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-slate-950'
+            }`}
+          >
+            {trialInfo.isExpired ? 'Activate License to Unlock POS' : 'Upgrade to Lifetime License'}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  // 4. Website View: Shown when user toggles to website OR after 30-day trial expires
+  if ((mainViewMode === 'website' || trialInfo.isExpired) && !showLoginModal) {
     return (
       <ErrorBoundary onReset={() => window.location.reload()}>
+        {renderTrialTopBanner()}
         <WebsiteLanding
-          onLaunchApp={() => setMainViewMode('app')}
-          onOpenLogin={() => setShowLoginModal(true)}
+          onLaunchApp={handleLaunchApp}
+          onOpenLogin={() => {
+            if (typeof window !== 'undefined') {
+              try { localStorage.setItem('pos_has_onboarded', 'true'); } catch (e) {}
+            }
+            setMainViewMode('app');
+            setShowLoginModal(true);
+          }}
           onOpenBusinessSelector={() => setShowBusinessSelector(true)}
           currentUser={currentUser}
           onLogout={handleLogout}
@@ -589,6 +711,16 @@ export default function Home() {
         <BusinessSelectorHub isOpen={showBusinessSelector} onClose={() => setShowBusinessSelector(false)} />
         {/* Download Offline App Modal */}
         <DownloadDesktopModal isOpen={showDownloadModal} onClose={() => setShowDownloadModal(false)} />
+        {/* Trial Upgrade Modal */}
+        <TrialModal
+          isOpen={showTrialModal}
+          onClose={() => setShowTrialModal(false)}
+          isForcedLock={trialInfo.isExpired}
+          currentUser={currentUser}
+          trialInfo={trialInfo}
+          onActivateLicense={handleActivateLicense}
+          onLogout={handleLogout}
+        />
       </ErrorBoundary>
     );
   }
@@ -720,6 +852,7 @@ export default function Home() {
           isLight ? 'bg-slate-50 text-slate-900' : 'bg-[#060813] text-slate-100'
         }`}
       >
+        {renderTrialTopBanner()}
         {/* Global Live Customer Order Alert Banner & Audio Chime */}
         <GlobalOrderNotifier onOpenOrdersInPOS={handleOpenOrdersInPOS} isLight={isLight} />
 
@@ -746,6 +879,10 @@ export default function Home() {
               onLogout={handleLogout}
               onOpenBusinessSelector={() => setShowBusinessSelector(true)}
               onOpenOrders={() => handleOpenOrdersInPOS()}
+              trialInfo={trialInfo}
+              onOpenTrialModal={() => setShowTrialModal(true)}
+              isLight={isLight}
+              themeMode={themeMode}
             />
           )}
 
@@ -975,6 +1112,10 @@ export default function Home() {
                 onLogout={handleLogout}
                 onOpenBusinessSelector={() => setShowBusinessSelector(true)}
                 onOpenOrders={() => handleOpenOrdersInPOS()}
+                trialInfo={trialInfo}
+                onOpenTrialModal={() => setShowTrialModal(true)}
+                isLight={isLight}
+                themeMode={themeMode}
               />
             )}
 

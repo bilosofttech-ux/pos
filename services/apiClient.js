@@ -60,9 +60,11 @@ async function request(endpoint, options = {}) {
   const url = `${baseUrl}${cleanEndpoint}`;
 
   let authHeaders = {};
-  if (typeof window !== 'undefined' && window.localStorage) {
+  if (typeof window !== 'undefined') {
     try {
-      const savedUser = window.localStorage.getItem('pos_current_user');
+      const savedUser =
+        (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('pos_current_user') : null) ||
+        (typeof localStorage !== 'undefined' ? localStorage.getItem('pos_current_user') : null);
       if (savedUser) {
         const u = JSON.parse(savedUser);
         if (u && u.id) {

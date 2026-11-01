@@ -59,15 +59,15 @@ export default function CompanyProfileMaster() {
 
   // Company Profile Form State
   const [companyId, setCompanyId] = useState('');
-  const [name, setName] = useState('Pharmacare Wholesale & ERP');
-  const [tagline, setTagline] = useState('Leading Pharmaceutical Distributors');
-  const [address, setAddress] = useState('Shaheen Plaza, Main Wholesale Medicine Market');
+  const [name, setName] = useState('');
+  const [tagline, setTagline] = useState('');
+  const [address, setAddress] = useState('');
   const [city, setCity] = useState('Karachi');
   const [country, setCountry] = useState('Pakistan');
-  const [phone, setPhone] = useState('+92 21 34567890');
-  const [email, setEmail] = useState('info@pharmacareerp.com');
-  const [ntnTaxNo, setNtnTaxNo] = useState('NTN-8923411-9');
-  const [drugLicenseNo, setDrugLicenseNo] = useState('DL-KHI-2026-99');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [ntnTaxNo, setNtnTaxNo] = useState('');
+  const [drugLicenseNo, setDrugLicenseNo] = useState('');
   const [logoUrl, setLogoUrl] = useState('https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=200&auto=format&fit=crop&q=80');
   const [currency, setCurrency] = useState('PKR');
   const [currencySymbol, setCurrencySymbol] = useState('Rs.');

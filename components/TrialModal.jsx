@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import apiClient from '../services/apiClient';
 import {
   Lock,
   Unlock,
@@ -35,7 +36,7 @@ export default function TrialModal({
 
   if (!isOpen) return null;
 
-  const handleActivate = (e) => {
+  const handleActivate = async (e) => {
     e.preventDefault();
     setErrorMsg('');
     setSuccessMsg('');
@@ -48,27 +49,28 @@ export default function TrialModal({
 
     setLoading(true);
 
-    // Validate license key pattern (e.g. POS-XXXX-XXXX or valid length)
-    setTimeout(() => {
-      if (
-        cleanKey.startsWith('POS-') ||
-        cleanKey.includes('PRO') ||
-        cleanKey.includes('ENTERPRISE') ||
-        cleanKey.includes('LIFETIME') ||
-        cleanKey.length >= 10
-      ) {
-        setSuccessMsg('License Key verified successfully! Full lifetime access unlocked.');
+    try {
+      const res = await apiClient.post('/users/license/activate', {
+        licenseKey: cleanKey,
+        userId: currentUser?.id,
+      });
+
+      if (res && res.success) {
+        setSuccessMsg(res.message || 'License verified successfully! Full lifetime access unlocked.');
         if (onActivateLicense) {
-          onActivateLicense(cleanKey);
+          onActivateLicense(cleanKey, res.user);
         }
         setTimeout(() => {
           if (onClose) onClose();
         }, 1200);
       } else {
-        setErrorMsg('Invalid License Key. Please check the code or contact sales to purchase.');
+        setErrorMsg(res.error || 'Invalid or unverified License Key.');
       }
+    } catch (err) {
+      setErrorMsg(err.data?.error || err.message || 'License verification failed.');
+    } finally {
       setLoading(false);
-    }, 600);
+    }
   };
 
   const salesWhatsAppUrl = `https://wa.me/923000000000?text=${encodeURIComponent(
@@ -83,15 +85,14 @@ export default function TrialModal({
     >
       <div className="w-full max-w-2xl rounded-3xl bg-slate-900 border border-slate-700/80 p-6 sm:p-9 shadow-2xl shadow-black text-white relative space-y-6 max-h-[92vh] overflow-y-auto">
         
-        {/* Close Button only if not forcibly locked */}
-        {!isForcedLock && (
-          <button
-            onClick={onClose}
-            className="absolute top-5 right-5 p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        )}
+        {/* Close / Return to Website Button */}
+        <button
+          onClick={onClose}
+          className="absolute top-5 right-5 p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+          title="Return to Website"
+        >
+          <X className="w-5 h-5" />
+        </button>
 
         {/* Header */}
         <div className="text-center space-y-2">
@@ -221,14 +222,23 @@ export default function TrialModal({
           </a>
 
           {isForcedLock && (
-            <button
-              type="button"
-              onClick={onLogout}
-              className="py-3 px-5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-semibold text-xs transition-colors flex items-center justify-center gap-2"
-            >
-              <LogOut className="w-4 h-4" />
-              <span>Sign Out / Switch Account</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={onClose}
+                className="py-3 px-5 rounded-xl border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-slate-200 font-semibold text-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <span>Browse Website</span>
+              </button>
+              <button
+                type="button"
+                onClick={onLogout}
+                className="py-3 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white font-semibold text-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Sign Out</span>
+              </button>
+            </>
           )}
         </div>
 

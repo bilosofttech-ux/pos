@@ -3,15 +3,34 @@
 const safeStorage = {
   getItem: (key) => {
     if (typeof window === 'undefined') return null;
-    try { return localStorage.getItem(key); } catch (e) { return null; }
+    try {
+      if (key === 'pos_current_user') {
+        return sessionStorage.getItem(key);
+      }
+      return localStorage.getItem(key);
+    } catch (e) { return null; }
   },
   setItem: (key, val) => {
     if (typeof window === 'undefined') return;
-    try { localStorage.setItem(key, val); } catch (e) {}
+    try {
+      if (key === 'pos_current_user') {
+        sessionStorage.setItem(key, val);
+        try { localStorage.removeItem(key); } catch (err) {}
+        return;
+      }
+      localStorage.setItem(key, val);
+    } catch (e) {}
   },
   removeItem: (key) => {
     if (typeof window === 'undefined') return;
-    try { localStorage.removeItem(key); } catch (e) {}
+    try {
+      if (key === 'pos_current_user') {
+        sessionStorage.removeItem(key);
+        try { localStorage.removeItem(key); } catch (err) {}
+        return;
+      }
+      localStorage.removeItem(key);
+    } catch (e) {}
   }
 };
 
@@ -80,9 +99,9 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
-  // Login States
-  const [loginIdentifier, setLoginIdentifier] = useState('admin');
-  const [loginPassword, setLoginPassword] = useState('admin');
+  // Login States - Always empty by default; user must enter their own credentials
+  const [loginIdentifier, setLoginIdentifier] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
 
   // Register States
@@ -119,6 +138,17 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
       setRegUsername(val.split('@')[0].toLowerCase().replace(/[^a-z0-9_]/g, ''));
     }
   };
+
+  // Clean mount: ensure blank form and purge stale persistent user session from localStorage
+  useEffect(() => {
+    setLoginIdentifier('');
+    setLoginPassword('');
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.removeItem('pos_current_user');
+      } catch (e) {}
+    }
+  }, []);
 
   // Fetch live active users for demo role buttons
   useEffect(() => {
@@ -193,8 +223,23 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
       return;
     }
 
-    if (regPassword.length < 4) {
-      setErrorMsg('Password must be at least 4 characters.');
+    if (regPassword.length < 6) {
+      setErrorMsg('Password must be at least 6 characters long.');
+      return;
+    }
+
+    if (!/[A-Z]/.test(regPassword)) {
+      setErrorMsg('Password must contain at least one uppercase letter (A-Z).');
+      return;
+    }
+
+    if (!/[0-9]/.test(regPassword)) {
+      setErrorMsg('Password must contain at least one number (0-9).');
+      return;
+    }
+
+    if (!/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?~`]/.test(regPassword)) {
+      setErrorMsg('Password must contain at least one special symbol (!@#$%^&* etc.).');
       return;
     }
 
@@ -392,47 +437,15 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
             </div>
           </div>
 
-          {/* Demo Accounts Drawer Toggle */}
-          <div className="pt-2">
-            <button
-              type="button"
-              onClick={() => setShowDemoSection(!showDemoSection)}
-              className="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1.5 font-semibold transition-colors cursor-pointer"
-            >
-              <span>⚡ {showDemoSection ? 'Hide' : 'Show'} Quick Role Demo Accounts</span>
-            </button>
-
-            {showDemoSection && (
-              <div className="mt-3 p-4 rounded-2xl bg-slate-900/80 backdrop-blur-xl border border-slate-800 shadow-xl space-y-2.5 animate-fade-in">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
-                  Select Demo Account to Auto-Fill:
-                </span>
-                <div className="grid grid-cols-2 gap-2">
-                  {(liveUsers.length > 0
-                    ? liveUsers.filter((u) => u.isActive !== false).slice(0, 6)
-                    : [
-                        { id: '1', username: 'admin', fullName: 'System Admin', role: 'Admin', password: 'admin' },
-                        { id: '2', username: 'cashier1', fullName: 'Main Cashier', role: 'Cashier', password: '123456' },
-                      ]
-                  ).map((u) => (
-                    <button
-                      key={u.id || u.username}
-                      type="button"
-                      onClick={() => {
-                        setAuthMode('login');
-                        setLoginIdentifier(u.username);
-                        setLoginPassword(u.password || '123456');
-                        setErrorMsg('');
-                      }}
-                      className="text-left p-2 rounded-xl bg-slate-950/60 hover:bg-slate-800/80 border border-slate-800 text-xs text-slate-300 transition-colors"
-                    >
-                      <div className="font-semibold text-white">{u.role}</div>
-                      <div className="text-[10px] text-slate-400">@{u.username}</div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+          {/* Real-Time Session Security Notice */}
+          <div className="pt-2 p-3.5 rounded-2xl bg-slate-900/70 border border-slate-800 text-xs text-slate-300 space-y-1.5 shadow-md">
+            <div className="flex items-center gap-2 text-cyan-400 font-bold">
+              <ShieldCheck className="w-4 h-4 text-cyan-400" />
+              <span>Real-Time Session Security</span>
+            </div>
+            <p className="text-[11px] leading-relaxed text-slate-400">
+              For client privacy, username and password fields are never prefilled. Closing the browser automatically terminates your session, requiring sign in every time.
+            </p>
           </div>
         </div>
 
@@ -514,13 +527,16 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
                     <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
+                      name="username"
+                      id="username"
+                      autoComplete="off"
                       required
                       value={loginIdentifier}
                       onChange={(e) => {
                         setLoginIdentifier(e.target.value);
                         setErrorMsg('');
                       }}
-                      placeholder="e.g. admin or name@store.com"
+                      placeholder="Enter your Email or Username"
                       className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-950/70 border border-slate-700/80 text-white placeholder-slate-500 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all"
                     />
                   </div>
@@ -546,6 +562,9 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
                     <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
                       type={showLoginPassword ? 'text' : 'password'}
+                      name="password"
+                      id="password"
+                      autoComplete="new-password"
                       required
                       value={loginPassword}
                       onChange={(e) => {
@@ -705,6 +724,29 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
                         placeholder="Repeat password"
                         className="w-full pl-10 pr-3 py-2.5 rounded-xl bg-slate-950/70 border border-slate-700 text-white text-xs font-medium focus:ring-2 focus:ring-indigo-500"
                       />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Password Strength Requirement Badges */}
+                <div className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1.5 text-[11px]">
+                  <div className="text-slate-400 font-medium">Password Requirements:</div>
+                  <div className="grid grid-cols-2 gap-1.5 text-[10.5px]">
+                    <div className={`flex items-center gap-1.5 transition-colors ${/[A-Z]/.test(regPassword) ? 'text-emerald-400 font-bold' : 'text-slate-500'}`}>
+                      <span>{/[A-Z]/.test(regPassword) ? '✓' : '○'}</span>
+                      <span>1 Capital Letter (A-Z)</span>
+                    </div>
+                    <div className={`flex items-center gap-1.5 transition-colors ${/[0-9]/.test(regPassword) ? 'text-emerald-400 font-bold' : 'text-slate-500'}`}>
+                      <span>{/[0-9]/.test(regPassword) ? '✓' : '○'}</span>
+                      <span>1 Number (0-9)</span>
+                    </div>
+                    <div className={`flex items-center gap-1.5 transition-colors ${/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?~`]/.test(regPassword) ? 'text-emerald-400 font-bold' : 'text-slate-500'}`}>
+                      <span>{/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?~`]/.test(regPassword) ? '✓' : '○'}</span>
+                      <span>1 Special Symbol (!@#$)</span>
+                    </div>
+                    <div className={`flex items-center gap-1.5 transition-colors ${regPassword.length >= 6 ? 'text-emerald-400 font-bold' : 'text-slate-500'}`}>
+                      <span>{regPassword.length >= 6 ? '✓' : '○'}</span>
+                      <span>Min. 6 Characters</span>
                     </div>
                   </div>
                 </div>
@@ -892,26 +934,7 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
               </div>
             </div>
 
-            {/* Quick simulated 1-click accounts */}
-            <div className="space-y-2 pt-2">
-              {[
-                { name: 'Huzaifa Ali', email: 'huzaifa.ali@gmail.com' },
-                { name: 'Store Owner', email: 'store.owner@gmail.com' },
-              ].map((acc) => (
-                <button
-                  key={acc.email}
-                  type="button"
-                  onClick={() => handleGoogleAuth(acc.email, acc.name)}
-                  className="w-full flex items-center justify-between p-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-left transition-colors"
-                >
-                  <div>
-                    <div className="text-xs font-semibold text-white">{acc.name}</div>
-                    <div className="text-[10px] text-slate-400">{acc.email}</div>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-slate-500" />
-                </button>
-              ))}
-            </div>
+
 
             {/* Custom Google account entry */}
             <div className="border-t border-slate-800 pt-3 space-y-2">
