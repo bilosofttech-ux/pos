@@ -150,20 +150,35 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
     }
   }, []);
 
-  // Fetch live active users for demo role buttons
-  useEffect(() => {
-    const loadUsers = async () => {
+  // Session state initialized
+
+  // Centralized session bootstrap with multi-tenant company isolation
+  const handleAuthSuccess = (data, customDelay = 0) => {
+    if (!data || !data.id) return;
+    safeStorage.setItem('pos_current_user', JSON.stringify(data));
+    if (data.company) {
+      safeStorage.setItem('pos_company_info', JSON.stringify(data.company));
       try {
-        const data = await apiClient.get('/users');
-        if (Array.isArray(data)) {
-          setLiveUsers(data);
-        }
-      } catch (err) {
-        console.warn('Could not fetch user list:', err);
-      }
-    };
-    loadUsers();
-  }, []);
+        window.localStorage.setItem('pos_company_info', JSON.stringify(data.company));
+      } catch (e) {}
+    } else {
+      safeStorage.removeItem('pos_company_info');
+      try {
+        window.localStorage.removeItem('pos_company_info');
+      } catch (e) {}
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('company_profile_updated'));
+      window.dispatchEvent(new CustomEvent('pos_user_logged_in', { detail: data }));
+    }
+    if (customDelay > 0) {
+      setTimeout(() => {
+        onLoginSuccess(data);
+      }, customDelay);
+    } else {
+      onLoginSuccess(data);
+    }
+  };
 
   // 1. Handle Login Submit
   const handleLoginSubmit = async (e) => {
@@ -185,8 +200,7 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
       });
 
       if (data && data.id) {
-        safeStorage.setItem('pos_current_user', JSON.stringify(data));
-        onLoginSuccess(data);
+        handleAuthSuccess(data);
       } else {
         setErrorMsg('Invalid response from authentication server.');
       }
@@ -261,11 +275,8 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
       });
 
       if (data && data.id) {
-        safeStorage.setItem('pos_current_user', JSON.stringify(data));
         setSuccessMsg('Account created successfully! Launching your workspace...');
-        setTimeout(() => {
-          onLoginSuccess(data);
-        }, 800);
+        handleAuthSuccess(data, 800);
       } else {
         setErrorMsg('Registration failed on server.');
       }
@@ -293,9 +304,8 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
       });
 
       if (data && data.id) {
-        safeStorage.setItem('pos_current_user', JSON.stringify(data));
         setShowGoogleModal(false);
-        onLoginSuccess(data);
+        handleAuthSuccess(data);
       } else {
         setErrorMsg('Google login failed.');
       }
@@ -373,10 +383,7 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
           password: newResetPassword,
         });
         if (loginData && loginData.id) {
-          safeStorage.setItem('pos_current_user', JSON.stringify(loginData));
-          setTimeout(() => {
-            onLoginSuccess(loginData);
-          }, 800);
+          handleAuthSuccess(loginData, 800);
         } else {
           setAuthMode('login');
           setLoginIdentifier(forgotEmail);

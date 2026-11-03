@@ -343,10 +343,12 @@ export default function Home() {
   // Handle User Logout Callback
   const handleLogout = () => {
     safeStorage.removeItem('pos_current_user');
+    safeStorage.removeItem('pos_company_info');
     safeStorage.removeItem('pos_view_mode');
     safeStorage.removeItem('pos_active_window');
     try {
       window.localStorage.removeItem('pos_current_user');
+      window.localStorage.removeItem('pos_company_info');
       window.sessionStorage.clear();
     } catch (e) {}
 
@@ -359,6 +361,18 @@ export default function Home() {
       window.dispatchEvent(new CustomEvent('pos_user_logged_out'));
     }
   };
+
+  // Ensure active user's company profile is synchronized on mount or session change
+  useEffect(() => {
+    if (currentUser && currentUser.id) {
+      apiClient.get('/company').then((comp) => {
+        if (comp && comp.name) {
+          safeStorage.setItem('pos_company_info', JSON.stringify(comp));
+          window.dispatchEvent(new Event('company_profile_updated'));
+        }
+      }).catch(() => null);
+    }
+  }, [currentUser?.id]);
 
   // 30-Day Free Trial Real-Time Evaluation Helper
   const getTrialInfo = () => {

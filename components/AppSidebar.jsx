@@ -106,6 +106,24 @@ export default function AppSidebar({
     }
   };
 
+  // Fetch active user's company profile from API whenever currentUser changes
+  useEffect(() => {
+    let isCancelled = false;
+    const fetchCompanyProfile = async () => {
+      try {
+        const comp = await apiClient.get('/company');
+        if (!isCancelled && comp && comp.name) {
+          setCompanyInfo(comp);
+          safeStorage.setItem('pos_company_info', JSON.stringify(comp));
+        }
+      } catch (err) {
+        // quiet fail
+      }
+    };
+    fetchCompanyProfile();
+    return () => { isCancelled = true; };
+  }, [currentUser?.id]);
+
   useEffect(() => {
     fetchOrdersCount();
     const interval = setInterval(fetchOrdersCount, 4000);
@@ -119,7 +137,14 @@ export default function AppSidebar({
         if (saved) setCompanyInfo(JSON.parse(saved));
       } catch (e) {}
     };
+
+    const handleUserLogout = () => {
+      setCompanyInfo({ name: 'Pharmacare ERP', tagline: 'Enterprise POS', logoUrl: '' });
+    };
+
     window.addEventListener('company_profile_updated', handleCompanyUpdate);
+    window.addEventListener('pos_user_logged_in', handleCompanyUpdate);
+    window.addEventListener('pos_user_logged_out', handleUserLogout);
     window.addEventListener('storage', handleCompanyUpdate);
 
     return () => {
@@ -127,6 +152,8 @@ export default function AppSidebar({
       window.removeEventListener('refresh_pending_orders', handleRefresh);
       window.removeEventListener('new_booking_order', handleRefresh);
       window.removeEventListener('company_profile_updated', handleCompanyUpdate);
+      window.removeEventListener('pos_user_logged_in', handleCompanyUpdate);
+      window.removeEventListener('pos_user_logged_out', handleUserLogout);
       window.removeEventListener('storage', handleCompanyUpdate);
     };
   }, []);
