@@ -17,7 +17,7 @@ const safeStorage = {
 
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { TrendingUp, Receipt, RefreshCw, DollarSign, Calendar, Search, User, Package, ChevronDown, ChevronUp, BarChart3, Filter, ShieldCheck, ArrowUpRight, ArrowDownRight, Printer, CreditCard, Wallet, Percent, PieChart, Sparkles, Layers, SlidersHorizontal, X, RotateCcw, FileText, CheckCircle2 } from 'lucide-react';
+import { TrendingUp, Receipt, RefreshCw, DollarSign, Calendar, Search, User, Package, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, BarChart3, Filter, ShieldCheck, ArrowUpRight, ArrowDownRight, Printer, CreditCard, Wallet, Percent, PieChart, Sparkles, Layers, SlidersHorizontal, X, RotateCcw, FileText, CheckCircle2 } from 'lucide-react';
 import apiClient from '../services/apiClient';
 
 // Helper function for safe number formatting to prevent undefined.toFixed() runtime crashes
@@ -169,6 +169,15 @@ export default function SalesReportDashboard({ themeMode = 'light', isLight: pro
 
   const [selectedYear, setSelectedYear] = useState(() => new Date().getFullYear());
   const [itemSearchQuery, setItemSearchQuery] = useState('');
+  // Product-wise Profit/Loss Period Selector States
+  const [itemPeriodType, setItemPeriodType] = useState('all_time'); // 'all_time' | 'financial_year' | 'yearly' | 'quarterly' | 'monthly' | 'weekly' | 'custom'
+  const [itemPeriodOffset, setItemPeriodOffset] = useState(0);
+  const [itemPeriodDropdownOpen, setItemPeriodDropdownOpen] = useState(false);
+  const [itemCustomStartDate, setItemCustomStartDate] = useState(() => {
+    const d = new Date();
+    return getLocalDateIso(new Date(d.getFullYear(), d.getMonth(), 1));
+  });
+  const [itemCustomEndDate, setItemCustomEndDate] = useState(() => getLocalDateIso(new Date()));
   const [customerSearchQuery, setCustomerSearchQuery] = useState('');
   const [stockSearchQuery, setStockSearchQuery] = useState('');
   const [selectedStockCategory, setSelectedStockCategory] = useState('ALL');
@@ -974,10 +983,144 @@ export default function SalesReportDashboard({ themeMode = 'light', isLight: pro
   // ─────────────────────────────────────────────────────────────
   // TAB 3: ITEM-WISE PROFIT SEARCH DATA
   // ─────────────────────────────────────────────────────────────
+  const ITEM_PERIOD_OPTIONS = [
+    { value: 'all_time', label: 'All Time' },
+    { value: 'financial_year', label: 'Financial Year' },
+    { value: 'yearly', label: 'Yearly' },
+    { value: 'quarterly', label: 'Quarterly' },
+    { value: 'monthly', label: 'Monthly' },
+    { value: 'weekly', label: 'Weekly' },
+    { value: 'custom', label: 'Custom Date' },
+  ];
+
+  const itemPeriodRange = useMemo(() => {
+    const now = new Date();
+    const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const pad2 = (n) => String(n).padStart(2, '0');
+
+    if (itemPeriodType === 'all_time') {
+      return {
+        typeLabel: 'All Time',
+        periodLabel: 'All Time',
+        detailText: 'Showing All Time Details',
+        startDate: null,
+        endDate: null,
+        showArrows: false,
+      };
+    }
+
+    if (itemPeriodType === 'financial_year') {
+      const baseFy = now.getMonth() >= 6 ? now.getFullYear() + 1 : now.getFullYear();
+      const targetFy = baseFy + itemPeriodOffset;
+      const start = new Date(targetFy - 1, 6, 1, 0, 0, 0, 0);
+      const end = new Date(targetFy, 5, 30, 23, 59, 59, 999);
+      return {
+        typeLabel: 'Financial Year',
+        periodLabel: `FY ${targetFy}`,
+        detailText: `Showing Jul ${targetFy - 1} - Jun ${targetFy} Details`,
+        startDate: start,
+        endDate: end,
+        showArrows: true,
+      };
+    }
+
+    if (itemPeriodType === 'yearly') {
+      const targetYear = now.getFullYear() + itemPeriodOffset;
+      const start = new Date(targetYear, 0, 1, 0, 0, 0, 0);
+      const end = new Date(targetYear, 11, 31, 23, 59, 59, 999);
+      return {
+        typeLabel: 'Yearly',
+        periodLabel: `${targetYear}`,
+        detailText: `Showing Jan ${targetYear} - Dec ${targetYear} Details`,
+        startDate: start,
+        endDate: end,
+        showArrows: true,
+      };
+    }
+
+    if (itemPeriodType === 'quarterly') {
+      const baseQ = Math.floor(now.getMonth() / 3);
+      const totalQ = now.getFullYear() * 4 + baseQ + itemPeriodOffset;
+      const targetYear = Math.floor(totalQ / 4);
+      const qIdx = ((totalQ % 4) + 4) % 4;
+      const startMonth = qIdx * 3;
+      const endMonth = startMonth + 2;
+      const start = new Date(targetYear, startMonth, 1, 0, 0, 0, 0);
+      const end = new Date(targetYear, endMonth + 1, 0, 23, 59, 59, 999);
+      const label = `${SHORT_MONTHS[startMonth]} ${targetYear} - ${SHORT_MONTHS[endMonth]} ${targetYear}`;
+      return {
+        typeLabel: 'Quarterly',
+        periodLabel: label,
+        detailText: `Showing Q${qIdx + 1} (${label}) Details`,
+        startDate: start,
+        endDate: end,
+        showArrows: true,
+      };
+    }
+
+    if (itemPeriodType === 'monthly') {
+      const totalM = now.getFullYear() * 12 + now.getMonth() + itemPeriodOffset;
+      const targetYear = Math.floor(totalM / 12);
+      const mIdx = ((totalM % 12) + 12) % 12;
+      const start = new Date(targetYear, mIdx, 1, 0, 0, 0, 0);
+      const end = new Date(targetYear, mIdx + 1, 0, 23, 59, 59, 999);
+      const label = `${SHORT_MONTHS[mIdx]} ${targetYear}`;
+      return {
+        typeLabel: 'Monthly',
+        periodLabel: label,
+        detailText: `Showing ${MONTHS_LIST[mIdx]?.label || SHORT_MONTHS[mIdx]} ${targetYear} Details`,
+        startDate: start,
+        endDate: end,
+        showArrows: true,
+      };
+    }
+
+    if (itemPeriodType === 'weekly') {
+      const day = now.getDay();
+      const diffToMon = day === 0 ? -6 : 1 - day;
+      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMon + itemPeriodOffset * 7, 0, 0, 0, 0);
+      const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6, 23, 59, 59, 999);
+      const label = `${pad2(start.getDate())} ${SHORT_MONTHS[start.getMonth()]} - ${pad2(end.getDate())} ${SHORT_MONTHS[end.getMonth()]} ${end.getFullYear()}`;
+      return {
+        typeLabel: 'Weekly',
+        periodLabel: label,
+        detailText: `Showing ${label} Details`,
+        startDate: start,
+        endDate: end,
+        showArrows: true,
+      };
+    }
+
+    const start = itemCustomStartDate ? new Date(`${itemCustomStartDate}T00:00:00`) : null;
+    const end = itemCustomEndDate ? new Date(`${itemCustomEndDate}T23:59:59.999`) : null;
+    return {
+      typeLabel: 'Custom Date',
+      periodLabel: 'Custom Date',
+      detailText: itemCustomStartDate && itemCustomEndDate
+        ? `Showing ${itemCustomStartDate} to ${itemCustomEndDate} Details`
+        : 'Select Custom Date Range',
+      startDate: start,
+      endDate: end,
+      showArrows: false,
+    };
+  }, [itemPeriodType, itemPeriodOffset, itemCustomStartDate, itemCustomEndDate]);
+
+  const itemPeriodFilteredInvoices = useMemo(() => {
+    const { startDate: sDate, endDate: eDate } = itemPeriodRange;
+    if (!sDate && !eDate) return enrichedInvoices;
+    return enrichedInvoices.filter((inv) => {
+      const d = inv.dateObj;
+      if (!d || isNaN(d.getTime())) return false;
+      if (sDate && d < sDate) return false;
+      if (eDate && d > eDate) return false;
+      return true;
+    });
+  }, [enrichedInvoices, itemPeriodRange]);
+
   const itemWiseProfitData = useMemo(() => {
     const map = {};
 
-    enrichedInvoices.forEach((inv) => {
+    itemPeriodFilteredInvoices.forEach((inv) => {
       inv.enrichedItems.forEach((item) => {
         const key = item.name.toLowerCase().trim();
         if (!map[key]) {
@@ -1019,7 +1162,108 @@ export default function SalesReportDashboard({ themeMode = 'light', isLight: pro
     }
 
     return itemsArr.sort((a, b) => b.totalProfit - a.totalProfit);
-  }, [enrichedInvoices, itemSearchQuery]);
+  }, [itemPeriodFilteredInvoices, itemSearchQuery]);
+
+  const itemWiseTotals = useMemo(() => {
+    const totalQty = itemWiseProfitData.reduce((s, it) => s + (it.totalQty || 0), 0);
+    const totalRevenue = itemWiseProfitData.reduce((s, it) => s + (it.totalRevenue || 0), 0);
+    const totalCost = itemWiseProfitData.reduce((s, it) => s + (it.totalCost || 0), 0);
+    const grossProfit = totalRevenue - totalCost;
+
+    const { startDate: sDate, endDate: eDate } = itemPeriodRange;
+    const periodExpenses = expensesList
+      .filter((exp) => {
+        if (!sDate && !eDate) return true;
+        const d = new Date(exp.date || exp.createdAt || Date.now());
+        if (isNaN(d.getTime())) return false;
+        if (sDate && d < sDate) return false;
+        if (eDate && d > eDate) return false;
+        return true;
+      })
+      .reduce((s, exp) => s + (Number(exp.amount) || 0), 0);
+
+    const periodPayroll = hrPayrollsList
+      .filter((p) => {
+        if (!sDate && !eDate) return true;
+        const d = new Date(p.paymentDate || p.createdAt || Date.now());
+        if (isNaN(d.getTime())) return false;
+        if (sDate && d < sDate) return false;
+        if (eDate && d > eDate) return false;
+        return true;
+      })
+      .reduce((s, p) => s + (Number(p.netSalary || p.amount) || 0), 0);
+
+    const indirectExpense = periodExpenses + periodPayroll;
+    const netProfit = grossProfit - indirectExpense;
+
+    return {
+      totalQty,
+      totalRevenue,
+      totalCost,
+      grossProfit,
+      directExpense: 0,
+      otherIncome: 0,
+      indirectExpense,
+      netProfit,
+      avgMargin: totalRevenue > 0 ? safeFixed((grossProfit / totalRevenue) * 100, 1) : '0.0',
+    };
+  }, [itemWiseProfitData, itemPeriodRange, expensesList, hrPayrollsList]);
+
+  const handlePrintItemProfitReport = () => {
+    const rowsHtml = itemWiseProfitData.map((it) => {
+      const marginPct = it.totalRevenue > 0 ? safeFixed((it.totalProfit / it.totalRevenue) * 100, 1) : '0.0';
+      return `
+        <tr>
+          <td>#${it.code}</td>
+          <td><b>${it.name}</b></td>
+          <td style="text-align:center;">${it.totalQty}</td>
+          <td style="text-align:right;">Rs. ${safeFixed(it.totalRevenue, 2)}</td>
+          <td style="text-align:right;">Rs. ${safeFixed(it.totalCost, 2)}</td>
+          <td style="text-align:right;font-weight:bold;color:${it.totalProfit >= 0 ? '#059669' : '#dc2626'};">
+            ${it.totalProfit >= 0 ? '+' : ''}Rs. ${safeFixed(it.totalProfit, 2)}
+          </td>
+          <td style="text-align:center;">${marginPct}%</td>
+        </tr>
+      `;
+    }).join('');
+
+    const html = `
+      <!DOCTYPE html><html><head><title>Productwise Profit/Loss - ${itemPeriodRange.periodLabel}</title>
+      <style>
+        body { font-family: Arial, sans-serif; padding: 20px; color: #111; font-size: 12px; }
+        h2 { margin: 0 0 4px 0; }
+        .sub { color: #555; margin-bottom: 14px; font-size: 11px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        th, td { border: 1px solid #ddd; padding: 6px 8px; }
+        th { background: #f1f5f9; text-align: left; font-size: 11px; text-transform: uppercase; }
+        .total-row { background: #f8fafc; font-weight: bold; }
+      </style></head><body>
+      <h2>${companyProfile.name || 'Pharmacy ERP'} — Productwise Profit/Loss</h2>
+      <div class="sub">${itemPeriodRange.typeLabel}: ${itemPeriodRange.periodLabel} (${itemPeriodRange.detailText})</div>
+      <table>
+        <thead>
+          <tr>
+            <th>Code</th><th>Product Name</th><th style="text-align:center;">Qty</th>
+            <th style="text-align:right;">Sales (+)</th><th style="text-align:right;">COGS (-)</th>
+            <th style="text-align:right;">Net Profit/Loss</th><th style="text-align:center;">Margin</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+          <tr class="total-row">
+            <td colspan="2">TOTAL</td>
+            <td style="text-align:center;">${itemWiseTotals.totalQty}</td>
+            <td style="text-align:right;">Rs. ${safeFixed(itemWiseTotals.totalRevenue, 2)}</td>
+            <td style="text-align:right;">Rs. ${safeFixed(itemWiseTotals.totalCost, 2)}</td>
+            <td style="text-align:right;">Rs. ${safeFixed(itemWiseTotals.grossProfit, 2)}</td>
+            <td style="text-align:center;">${itemWiseTotals.avgMargin}%</td>
+          </tr>
+        </tbody>
+      </table>
+      </body></html>
+    `;
+    printViaIframe(html);
+  };
 
   // ─────────────────────────────────────────────────────────────
   // TAB 4: CUSTOMER-WISE PROFIT SEARCH & DATE FILTER ENGINE
@@ -1553,7 +1797,7 @@ export default function SalesReportDashboard({ themeMode = 'light', isLight: pro
           }`}
         >
           <Calendar className="w-4 h-4" />
-          <span>Daily Sale & Invoice Profit</span>
+          <span>Invoice-wise Report (Daily Sale & Profit)</span>
         </button>
 
         <button
@@ -1581,7 +1825,7 @@ export default function SalesReportDashboard({ themeMode = 'light', isLight: pro
           }`}
         >
           <Package className="w-4 h-4" />
-          <span>Item-wise Profit Search</span>
+          <span>Product-wise Profit/Loss</span>
         </button>
 
         <button
@@ -1595,7 +1839,7 @@ export default function SalesReportDashboard({ themeMode = 'light', isLight: pro
           }`}
         >
           <User className="w-4 h-4" />
-          <span>Customer-wise Profit Search</span>
+          <span>Customer-wise Profit/Loss</span>
         </button>
 
         <button
@@ -2565,23 +2809,168 @@ export default function SalesReportDashboard({ themeMode = 'light', isLight: pro
       {/* ───────────────────────────────────────────────────────────── */}
       {activeTab === 'item-profit' && (
         <div className="space-y-5 font-mono">
-          {/* Search Input Bar */}
-          <div className={`p-4 rounded-2xl border flex items-center gap-3 ${
+          {/* Productwise Profit/Loss Period Selector & Search Toolbar */}
+          <div className={`p-4 rounded-2xl border space-y-3 shadow-sm ${
             isLight ? 'bg-white border-slate-300' : 'bg-[#080d1a] border-slate-800'
           }`}>
-            <Search className="w-5 h-5 text-teal-500 shrink-0" />
-            <input
-              type="text"
-              value={itemSearchQuery}
-              onChange={(e) => setItemSearchQuery(e.target.value)}
-              placeholder="Search product profit by item name or product code..."
-              className={`w-full px-3 py-2 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-[#040812] border-slate-700 text-teal-200'
-              }`}
-            />
+            {/* Row 1: Two-Button Period Selector (Mode Dropdown + Period Value with Left/Right Arrows) */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                {/* Button 1: Period Type Dropdown (All Time, Financial Year, Yearly, Quarterly, Monthly, Weekly, Custom Date) */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setItemPeriodDropdownOpen((o) => !o)}
+                    className={`min-w-[155px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                      isLight
+                        ? 'bg-sky-50 hover:bg-sky-100 text-sky-700 border-sky-300 shadow-xs'
+                        : 'bg-sky-950/60 hover:bg-sky-900/60 text-sky-300 border-sky-700/80'
+                    }`}
+                  >
+                    <span>{itemPeriodRange.typeLabel}</span>
+                    <ChevronDown className={`w-4 h-4 transition-transform ${itemPeriodDropdownOpen ? 'rotate-180' : ''}`} />
+                  </button>
+
+                  {itemPeriodDropdownOpen && (
+                    <div
+                      className={`absolute left-0 mt-1.5 w-52 rounded-xl border shadow-xl z-50 overflow-hidden ${
+                        isLight ? 'bg-white border-slate-200 text-slate-800' : 'bg-[#0d1426] border-slate-700 text-slate-100'
+                      }`}
+                    >
+                      {ITEM_PERIOD_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => {
+                            setItemPeriodType(opt.value);
+                            setItemPeriodOffset(0);
+                            setItemPeriodDropdownOpen(false);
+                          }}
+                          className={`w-full text-left px-4 py-2.5 text-xs font-semibold border-b last:border-b-0 transition-colors cursor-pointer flex items-center justify-between ${
+                            isLight ? 'border-slate-100 hover:bg-sky-50' : 'border-slate-800 hover:bg-sky-950/50'
+                          } ${
+                            itemPeriodType === opt.value
+                              ? isLight
+                                ? 'bg-sky-50 text-sky-700 font-extrabold'
+                                : 'bg-sky-950/70 text-sky-300 font-extrabold'
+                              : ''
+                          }`}
+                        >
+                          <span>{opt.label}</span>
+                          {itemPeriodType === opt.value && <CheckCircle2 className="w-3.5 h-3.5 text-sky-500" />}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Button 2: Related Period Value with Left/Right Arrows (or Showing All Time Details / Custom Date Inputs) */}
+                {itemPeriodRange.showArrows ? (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setItemPeriodOffset((o) => o - 1)}
+                      className={`p-2 rounded-xl border transition-all cursor-pointer ${
+                        isLight
+                          ? 'bg-white hover:bg-sky-50 text-sky-600 border-slate-300'
+                          : 'bg-slate-900 hover:bg-sky-950 text-sky-400 border-slate-700'
+                      }`}
+                      title="Previous Period"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setItemPeriodOffset(0)}
+                      className={`min-w-[180px] px-4 py-2 rounded-xl border text-xs font-bold text-center transition-all cursor-pointer ${
+                        isLight
+                          ? 'bg-sky-50 hover:bg-sky-100 text-sky-700 border-sky-300 shadow-xs'
+                          : 'bg-sky-950/60 hover:bg-sky-900/60 text-sky-300 border-sky-700/80'
+                      }`}
+                      title="Click to jump back to current period"
+                    >
+                      {itemPeriodRange.periodLabel}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setItemPeriodOffset((o) => o + 1)}
+                      className={`p-2 rounded-xl border transition-all cursor-pointer ${
+                        isLight
+                          ? 'bg-white hover:bg-sky-50 text-sky-600 border-slate-300'
+                          : 'bg-slate-900 hover:bg-sky-950 text-sky-400 border-slate-700'
+                      }`}
+                      title="Next Period"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                ) : itemPeriodType === 'custom' ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-slate-500">From:</span>
+                      <input
+                        type="date"
+                        value={itemCustomStartDate}
+                        onChange={(e) => setItemCustomStartDate(e.target.value)}
+                        className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold focus:outline-none focus:ring-2 focus:ring-sky-500 ${
+                          isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-[#040812] border-slate-700 text-sky-200'
+                        }`}
+                      />
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-slate-500">To:</span>
+                      <input
+                        type="date"
+                        value={itemCustomEndDate}
+                        onChange={(e) => setItemCustomEndDate(e.target.value)}
+                        className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold focus:outline-none focus:ring-2 focus:ring-sky-500 ${
+                          isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-[#040812] border-slate-700 text-sky-200'
+                        }`}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <span className="text-xs font-bold text-sky-600 dark:text-sky-400 px-2">
+                    {itemPeriodRange.detailText}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {itemPeriodRange.showArrows && (
+                  <span className="text-[11px] font-semibold text-sky-600 dark:text-sky-400 hidden sm:inline">
+                    {itemPeriodRange.detailText}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={handlePrintItemProfitReport}
+                  className="px-3 py-1.5 rounded-xl text-xs font-black bg-teal-600 hover:bg-teal-700 text-white flex items-center gap-1.5 shadow-sm cursor-pointer transition-all"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print P&L</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Row 2: Search Input Bar */}
+            <div className="flex items-center gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <Search className="w-4 h-4 text-teal-500 shrink-0" />
+              <input
+                type="text"
+                value={itemSearchQuery}
+                onChange={(e) => setItemSearchQuery(e.target.value)}
+                placeholder="Search product profit by item name or product code..."
+                className={`w-full px-3 py-2 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-teal-500 ${
+                  isLight ? 'bg-slate-50 border border-slate-300 text-slate-900' : 'bg-[#040812] border border-slate-700 text-teal-200'
+                }`}
+              />
+            </div>
           </div>
 
-          {/* Item Profit Datagrid Table */}
+          {/* Productwise Profit/Loss Datagrid Table */}
           <div className={`border rounded-2xl overflow-hidden shadow-sm ${
             isLight ? 'bg-white border-slate-300' : 'bg-[#060b17] border-slate-800'
           }`}>
@@ -2592,12 +2981,12 @@ export default function SalesReportDashboard({ themeMode = 'light', isLight: pro
                     isLight ? 'bg-slate-200 text-slate-900 border-slate-300' : 'bg-[#0a1224] text-teal-300 border-slate-800'
                   }`}>
                     <th className="py-2.5 px-3 text-center w-24">Code</th>
-                    <th className="py-2.5 px-4 text-left">Item Name</th>
-                    <th className="py-2.5 px-3 text-center">Total Qty Sold</th>
-                    <th className="py-2.5 px-3 text-right">Total Revenue</th>
-                    <th className="py-2.5 px-3 text-right">Total Cost</th>
-                    <th className="py-2.5 px-4 text-right">Total Profit (Rs.)</th>
-                    <th className="py-2.5 px-3 text-center">Avg Margin</th>
+                    <th className="py-2.5 px-4 text-left">Product Name</th>
+                    <th className="py-2.5 px-3 text-center">Qty Sold</th>
+                    <th className="py-2.5 px-3 text-right">Sales (PKR) (+)</th>
+                    <th className="py-2.5 px-3 text-right">Cost of Goods Sold (PKR) (-)</th>
+                    <th className="py-2.5 px-4 text-right">Net Profit/Loss (PKR)</th>
+                    <th className="py-2.5 px-3 text-center">Margin</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -2639,12 +3028,64 @@ export default function SalesReportDashboard({ themeMode = 'light', isLight: pro
                   ) : (
                     <tr>
                       <td colSpan={7} className="py-8 text-center text-slate-500 font-bold">
-                        No product items matched your search query.
+                        No product items found for {itemPeriodRange.periodLabel}.
                       </td>
                     </tr>
                   )}
                 </tbody>
+                <tfoot>
+                  <tr className={`border-t-2 font-black text-xs ${
+                    isLight ? 'bg-slate-100 text-slate-900 border-slate-300' : 'bg-[#0a1224] text-slate-100 border-slate-700'
+                  }`}>
+                    <td colSpan={2} className="py-3 px-4 uppercase">Total</td>
+                    <td className="py-3 px-3 text-center text-amber-600 dark:text-amber-300">
+                      {itemWiseTotals.totalQty} units
+                    </td>
+                    <td className="py-3 px-3 text-right">
+                      Rs. {safeFixed(itemWiseTotals.totalRevenue, 2)}
+                    </td>
+                    <td className="py-3 px-3 text-right text-slate-500">
+                      Rs. {safeFixed(itemWiseTotals.totalCost, 2)}
+                    </td>
+                    <td className={`py-3 px-4 text-right ${itemWiseTotals.grossProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                      {itemWiseTotals.grossProfit >= 0 ? '+' : ''}Rs. {safeFixed(itemWiseTotals.grossProfit, 2)}
+                    </td>
+                    <td className="py-3 px-3 text-center text-teal-600 dark:text-teal-400">
+                      {itemWiseTotals.avgMargin}%
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
+            </div>
+          </div>
+
+          {/* P&L Summary Breakdown */}
+          <div className={`p-4 rounded-2xl border grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs ${
+            isLight ? 'bg-white border-slate-300' : 'bg-[#080d1a] border-slate-800'
+          }`}>
+            <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
+              <div className="text-[11px] text-slate-500 font-bold">Direct Expense</div>
+              <div className="text-sm font-black mt-0.5">Rs. {safeFixed(itemWiseTotals.directExpense, 2)}</div>
+            </div>
+            <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
+              <div className="text-[11px] text-slate-500 font-bold">Gross Profit/Loss</div>
+              <div className={`text-sm font-black mt-0.5 ${itemWiseTotals.grossProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                Rs. {safeFixed(itemWiseTotals.grossProfit, 2)}
+              </div>
+            </div>
+            <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
+              <div className="text-[11px] text-slate-500 font-bold">Other Income</div>
+              <div className="text-sm font-black mt-0.5">Rs. {safeFixed(itemWiseTotals.otherIncome, 2)}</div>
+            </div>
+            <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
+              <div className="text-[11px] text-slate-500 font-bold">Indirect Expense</div>
+              <div className="text-sm font-black mt-0.5 text-amber-600 dark:text-amber-400">Rs. {safeFixed(itemWiseTotals.indirectExpense, 2)}</div>
+            </div>
+            <div className="p-2.5 rounded-xl border border-teal-500/40 bg-teal-500/5">
+              <div className="text-[11px] text-teal-600 dark:text-teal-400 font-bold">Net Profit/Loss</div>
+              <div className={`text-sm font-black mt-0.5 ${itemWiseTotals.netProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                Rs. {safeFixed(itemWiseTotals.netProfit, 2)}
+              </div>
             </div>
           </div>
         </div>

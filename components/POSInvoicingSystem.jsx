@@ -1372,7 +1372,7 @@ export default function POSInvoicingSystem({ onNavigateMenu, currentUser, onNavi
     setEntryBatch(b ? (b.batchNo || 'B-101') : (p.batchNo || 'B-101'));
     setEntryBatchId(b ? b.id : null);
     setEntryExpiryDate(b ? (b.formattedExpiry || b.expiryDateFormatted || b.expiryDate || '') : (p.expiryDateFormatted || ''));
-    setEntryTpAmount(String(resolvedPrice));
+    setEntryTpAmount(resolvedPrice > 0 ? String(resolvedPrice) : '');
     setEntryDiscPercent('0.00');
     setEntryStax(String(companyTaxRate || '2.0'));
     setEntryQty('1');
@@ -3328,7 +3328,14 @@ ${parseFloat(due) > 0 ? `⚠️ *Balance Due:* Rs. ${due}\n` : `✅ *Status:* Pa
                 value={entryTpAmount}
                 onChange={(e) => setEntryTpAmount(e.target.value)}
                 onKeyDown={(e) => handleFieldKeyDown(e, refQty, refBatch)}
-                onFocus={() => setShowProductDropdown(false)}
+                onFocus={(e) => {
+                  setShowProductDropdown(false);
+                  if (e.target && e.target.select) e.target.select();
+                }}
+                onWheel={(e) => e.currentTarget.blur()}
+                autoComplete="off"
+                name="pos_tp_amount_no_autofill"
+                id="pos_tp_amount_no_autofill"
                 placeholder="1338.13"
                 className={`w-full px-1 py-0 rounded border font-mono font-bold text-[10.5px] focus:outline-none focus:ring-1 ${isLight ? 'bg-cyan-50 border-cyan-400 text-slate-900 focus:ring-cyan-500' : 'bg-[#041624] border-cyan-700 text-cyan-200 focus:ring-cyan-400'
                   }`}

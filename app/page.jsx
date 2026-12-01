@@ -739,33 +739,32 @@ export default function Home() {
     );
   }
 
-  // 4. Authenticated POS & ERP Terminal Workspace
-  const renderActiveWindowHeader = (title) => (
+  // 4a. Main Dashboard Header (Shown ONLY on Main Dashboard / 'menu')
+  const renderMainDashboardHeader = () => (
     <div
-      className={`px-4 sm:px-6 py-2 border-b flex items-center justify-between shadow-xs sticky top-0 z-40 text-xs font-poppins select-none transition-colors ${
+      className={`px-4 sm:px-6 py-2 border-b flex flex-wrap items-center justify-between gap-2 shadow-xs sticky top-0 z-40 text-xs font-poppins select-none transition-colors ${
         isLight
           ? 'bg-white/90 border-slate-200/80 text-slate-900 backdrop-blur-xl'
           : 'bg-[#0b0f20]/90 border-slate-800/80 text-slate-100 backdrop-blur-xl'
       }`}
     >
-      <div className="flex items-center gap-3">
-        <button
-          onClick={() => setActiveWindow('menu')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border cursor-pointer ${
+      <div className="flex items-center gap-2.5">
+        <span className="text-base">{activeBusiness.emoji || '🏬'}</span>
+        <span className={`font-bold tracking-tight text-sm ${isLight ? 'text-slate-900' : 'text-slate-100'}`}>
+          {activeBusiness.name || 'Main Dashboard'}
+        </span>
+        <span
+          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
             isLight
-              ? 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 shadow-xs'
-              : 'bg-indigo-950/60 hover:bg-indigo-900/60 text-indigo-300 border-indigo-800/60 shadow-xs'
+              ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+              : 'bg-indigo-950/60 text-indigo-300 border-indigo-800/60'
           }`}
         >
-          <ChevronLeft className="w-4 h-4" />
-          <span>Menu</span> <span className="opacity-60 text-[10px]">(Esc)</span>
-        </button>
-        <span className={`font-bold tracking-tight text-sm ${isLight ? 'text-slate-900' : 'text-slate-100'}`}>
-          {title}
+          Main Dashboard
         </span>
       </div>
 
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 flex-wrap">
         {/* Toggle Back to Website View */}
         <button
           onClick={() => setMainViewMode('website')}
@@ -859,6 +858,70 @@ export default function Home() {
     </div>
   );
 
+  // 4b. Authenticated POS & ERP Sub-Window Header (Clean header without Website Portal / Offline App / Trial / Industry pills)
+  const renderActiveWindowHeader = (title) => (
+    <div
+      className={`px-4 sm:px-6 py-2 border-b flex items-center justify-between shadow-xs sticky top-0 z-40 text-xs font-poppins select-none transition-colors ${
+        isLight
+          ? 'bg-white/90 border-slate-200/80 text-slate-900 backdrop-blur-xl'
+          : 'bg-[#0b0f20]/90 border-slate-800/80 text-slate-100 backdrop-blur-xl'
+      }`}
+    >
+      <div className="flex items-center gap-3">
+        <button
+          onClick={() => setActiveWindow('menu')}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border cursor-pointer ${
+            isLight
+              ? 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 shadow-xs'
+              : 'bg-indigo-950/60 hover:bg-indigo-900/60 text-indigo-300 border-indigo-800/60 shadow-xs'
+          }`}
+        >
+          <ChevronLeft className="w-4 h-4" />
+          <span>Menu</span> <span className="opacity-60 text-[10px]">(Esc)</span>
+        </button>
+        <span className={`font-bold tracking-tight text-sm ${isLight ? 'text-slate-900' : 'text-slate-100'}`}>
+          {title}
+        </span>
+      </div>
+
+      <div className="flex items-center gap-3">
+        {currentUser && (
+          <div className="flex items-center gap-2 text-xs">
+            <span className="font-bold text-indigo-600 dark:text-indigo-400">{currentUser.fullName}</span>
+            <span
+              className={`px-2 py-0.5 rounded-lg border text-[11px] font-semibold ${
+                isLight ? 'bg-slate-100 border-slate-300 text-slate-700' : 'bg-slate-900 border-slate-700 text-indigo-300'
+              }`}
+            >
+              {currentUser.role}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowChangePasswordModal(true)}
+              className={`px-2.5 py-1 rounded-xl border flex items-center gap-1.5 font-semibold text-xs cursor-pointer transition-colors ${
+                isLight
+                  ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
+                  : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-cyan-300'
+              }`}
+              title="Change Password"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-cyan-400" />
+              <span className="hidden md:inline">Change Password</span>
+            </button>
+            <button
+              onClick={handleLogout}
+              className="px-2.5 py-1 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 font-semibold border border-rose-500/30 cursor-pointer flex items-center gap-1 text-xs"
+              title="Sign Out"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Logout</span>
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <ErrorBoundary onReset={() => setActiveWindow('menu')}>
       <div
@@ -866,7 +929,7 @@ export default function Home() {
           isLight ? 'bg-slate-50 text-slate-900' : 'bg-[#060813] text-slate-100'
         }`}
       >
-        {renderTrialTopBanner()}
+        {activeWindow === 'menu' && renderTrialTopBanner()}
         {/* Global Live Customer Order Alert Banner & Audio Chime */}
         <GlobalOrderNotifier onOpenOrdersInPOS={handleOpenOrdersInPOS} isLight={isLight} />
 
@@ -887,17 +950,20 @@ export default function Home() {
         <div className="flex-1 flex flex-col min-w-0 pl-[90px] transition-all duration-300">
           {/* 1. WELCOME MENU DASHBOARD HUB */}
           {activeWindow === 'menu' && (
-            <WelcomeMenu
-              onSelectModule={handleModuleSelect}
-              currentUser={currentUser}
-              onLogout={handleLogout}
-              onOpenBusinessSelector={() => setShowBusinessSelector(true)}
-              onOpenOrders={() => handleOpenOrdersInPOS()}
-              trialInfo={trialInfo}
-              onOpenTrialModal={() => setShowTrialModal(true)}
-              isLight={isLight}
-              themeMode={themeMode}
-            />
+            <>
+              {renderMainDashboardHeader()}
+              <WelcomeMenu
+                onSelectModule={handleModuleSelect}
+                currentUser={currentUser}
+                onLogout={handleLogout}
+                onOpenBusinessSelector={() => setShowBusinessSelector(true)}
+                onOpenOrders={() => handleOpenOrdersInPOS()}
+                trialInfo={trialInfo}
+                onOpenTrialModal={() => setShowTrialModal(true)}
+                isLight={isLight}
+                themeMode={themeMode}
+              />
+            </>
           )}
 
           {/* PHASE 1: MASTER SETUP - COMPANY PROFILE */}
