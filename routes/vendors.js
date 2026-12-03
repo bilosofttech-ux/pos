@@ -60,7 +60,8 @@ router.get('/', async (req, res, next) => {
 // POST new vendor (with optional selected vendorNo)
 router.post('/', async (req, res, next) => {
   try {
-    await ensureDefaultVendors();
+    const currentTenantUserId = req.body.userId || req.headers['x-user-id'] || null;
+    await ensureDefaultVendors(currentTenantUserId);
 
     const name = req.body.name ? String(req.body.name).trim() : '';
     const area = req.body.area || 'Main Wholesale Market';
@@ -71,18 +72,19 @@ router.post('/', async (req, res, next) => {
     }
 
     let parsedVendorNo = parseInt(req.body.vendorNo, 10);
+    const tenantFilter = currentTenantUserId ? { userId: currentTenantUserId } : {};
+
     if (isNaN(parsedVendorNo) || parsedVendorNo <= 0) {
-      const maxVendor = await prisma.vendor.findFirst({ orderBy: { vendorNo: 'desc' } });
+      const maxVendor = await prisma.vendor.findFirst({ where: tenantFilter, orderBy: { vendorNo: 'desc' } });
       parsedVendorNo = maxVendor ? maxVendor.vendorNo + 1 : 2;
     } else {
-      const existing = await prisma.vendor.findFirst({ where: { vendorNo: parsedVendorNo } });
+      const existing = await prisma.vendor.findFirst({ where: { vendorNo: parsedVendorNo, ...tenantFilter } });
       if (existing) {
-        const maxVendor = await prisma.vendor.findFirst({ orderBy: { vendorNo: 'desc' } });
+        const maxVendor = await prisma.vendor.findFirst({ where: tenantFilter, orderBy: { vendorNo: 'desc' } });
         parsedVendorNo = maxVendor ? maxVendor.vendorNo + 1 : 2;
       }
     }
 
-    const currentTenantUserId = req.body.userId || req.headers['x-user-id'] || null;
     const newVendor = await prisma.vendor.create({
       data: {
         userId: currentTenantUserId,

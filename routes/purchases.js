@@ -270,12 +270,25 @@ router.post('/', async (req, res, next) => {
 
     // 3. Find or link vendor in PostgreSQL
     let targetVendorId = null;
+    const vendorTenantFilter = currentTenantUserId ? { OR: [{ userId: currentTenantUserId }, { userId: null }] } : {};
+
     if (isGeneralVendor) {
-      // ALWAYS use Default General Vendor Account #1 in DB — DO NOT create a new vendor code!
-      let defaultVendor = await prisma.vendor.findFirst({ where: { vendorNo: 1 } });
+      // ALWAYS use Default General Vendor Account #1 for THIS tenant in DB — DO NOT mix with other tenants!
+      let defaultVendor = null;
+      if (currentTenantUserId) {
+        defaultVendor = await prisma.vendor.findFirst({
+          where: { vendorNo: 1, userId: currentTenantUserId },
+        });
+      }
       if (!defaultVendor) {
+        defaultVendor = await prisma.vendor.findFirst({
+          where: { vendorNo: 1, userId: null },
+        });
+      }
+      if (!defaultVendor && currentTenantUserId) {
         defaultVendor = await prisma.vendor.create({
           data: {
+            userId: currentTenantUserId,
             vendorNo: 1,
             name: 'General Vendor',
             area: vendorArea || 'Main Wholesale Market',
@@ -283,30 +296,48 @@ router.post('/', async (req, res, next) => {
           },
         });
       }
-      targetVendorId = defaultVendor.id;
+      if (!defaultVendor) {
+        defaultVendor = await prisma.vendor.findFirst({ where: { vendorNo: 1 } });
+      }
+      targetVendorId = defaultVendor ? defaultVendor.id : null;
     } else {
       if (vendorId) {
-        const vendById = await prisma.vendor.findUnique({ where: { id: vendorId } });
+        const vendById = await prisma.vendor.findFirst({
+          where: { id: vendorId, ...vendorTenantFilter },
+        });
         if (vendById) targetVendorId = vendById.id;
       }
       if (!targetVendorId && vendorCode && String(vendorCode) !== '1') {
         const vNum = parseInt(vendorCode, 10);
         if (!isNaN(vNum)) {
-          const vendByCode = await prisma.vendor.findUnique({ where: { vendorNo: vNum } });
+          const vendByCode = await prisma.vendor.findFirst({
+            where: { vendorNo: vNum, ...vendorTenantFilter },
+          });
           if (vendByCode) targetVendorId = vendByCode.id;
         }
       }
       if (!targetVendorId && resolvedVendName && resolvedVendName.toLowerCase() !== 'general vendor') {
         const vendByName = await prisma.vendor.findFirst({
-          where: { name: { equals: resolvedVendName } },
+          where: { name: { equals: resolvedVendName }, ...vendorTenantFilter },
         });
         if (vendByName) targetVendorId = vendByName.id;
       }
       if (!targetVendorId) {
-        let defaultVendor = await prisma.vendor.findFirst({ where: { vendorNo: 1 } });
+        let defaultVendor = null;
+        if (currentTenantUserId) {
+          defaultVendor = await prisma.vendor.findFirst({
+            where: { vendorNo: 1, userId: currentTenantUserId },
+          });
+        }
         if (!defaultVendor) {
+          defaultVendor = await prisma.vendor.findFirst({
+            where: { vendorNo: 1, userId: null },
+          });
+        }
+        if (!defaultVendor && currentTenantUserId) {
           defaultVendor = await prisma.vendor.create({
             data: {
+              userId: currentTenantUserId,
               vendorNo: 1,
               name: 'General Vendor',
               area: vendorArea || 'Main Wholesale Market',
@@ -314,7 +345,10 @@ router.post('/', async (req, res, next) => {
             },
           });
         }
-        targetVendorId = defaultVendor.id;
+        if (!defaultVendor) {
+          defaultVendor = await prisma.vendor.findFirst({ where: { vendorNo: 1 } });
+        }
+        targetVendorId = defaultVendor ? defaultVendor.id : null;
       }
     }
 

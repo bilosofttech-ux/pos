@@ -264,12 +264,16 @@ router.get('/summary', async (req, res) => {
     let totalPayables = 0;
     vendors.forEach((ven) => {
       let venPurchased = 0;
-      purchases.filter((p) => p.vendorId === ven.id && !p.isReturned && p.status !== 'Returned').forEach((p) => (venPurchased += p.totalAmount || 0));
+      purchases
+        .filter((p) => (p.vendorId === ven.id || (p.vendorName && ven.name && p.vendorName.toLowerCase().trim() === ven.name.toLowerCase().trim())) && !p.isReturned && p.status !== 'Returned')
+        .forEach((p) => (venPurchased += p.totalAmount || 0));
 
       const venPayments = transactions
         .filter((tx) =>
-          tx.partyId === ven.id ||
-          (tx.partyName && ven.name && tx.partyName.toLowerCase().trim() === ven.name.toLowerCase().trim())
+          (tx.partyId === ven.id ||
+            (tx.partyName && ven.name && tx.partyName.toLowerCase().trim() === ven.name.toLowerCase().trim())) &&
+          tx.referenceNo !== 'CANCELLED' &&
+          !(tx.description && tx.description.includes('[DELETED'))
         )
         .reduce((sum, tx) => sum + (tx.amount || 0), 0);
 
@@ -338,11 +342,11 @@ router.get('/customer-aging', async (req, res) => {
 
     const customerWhere = isTenant
       ? {
-          OR: [
-            { userId },
-            { accountNo: 1, invoices: { some: { userId } } },
-          ],
-        }
+        OR: [
+          { userId },
+          { accountNo: 1, invoices: { some: { userId } } },
+        ],
+      }
       : {};
     const customers = await prisma.customer.findMany({
       where: customerWhere,
@@ -361,7 +365,7 @@ router.get('/customer-aging', async (req, res) => {
     const now = new Date();
 
     const agingReport = customers.map((cust) => {
-      const isCounter = cust.accountNo === 1 || cust.name.toLowerCase().includes('counter');
+      const isCounter = cust.accountNo === 1 && cust.name.toLowerCase().trim() === 'counter sale';
 
       let allTimeInvoiced = 0;
       let oldInvoiced = 0;
@@ -479,20 +483,19 @@ router.get('/supplier-aging', async (req, res) => {
 
     const vendorWhere = isTenant
       ? {
-          OR: [
-            { userId },
-            { vendorNo: 1, purchases: { some: { userId } } },
-          ],
-        }
+        OR: [
+          { userId },
+          { userId: null, vendorNo: 1 },
+        ],
+      }
       : {};
     const vendors = await prisma.vendor.findMany({
       where: vendorWhere,
-      include: {
-        purchases: {
-          where: isTenant ? { userId } : {},
-          orderBy: { purchaseDate: 'desc' },
-        },
-      },
+    });
+
+    const tenantPurchases = await prisma.purchase.findMany({
+      where: isTenant ? { userId } : {},
+      orderBy: { purchaseDate: 'desc' },
     });
 
     const transactions = await prisma.accountTransaction.findMany({
@@ -510,10 +513,14 @@ router.get('/supplier-aging', async (req, res) => {
       let days61to90 = 0;
       let daysOver90 = 0;
 
-      v.purchases.forEach((pur) => {
+      const matchedPurchases = tenantPurchases.filter(
+        (pur) => pur.vendorId === v.id || (pur.vendorName && v.name && pur.vendorName.toLowerCase().trim() === v.name.toLowerCase().trim())
+      );
+
+      matchedPurchases.forEach((pur) => {
         if (pur.isReturned || pur.status === 'Returned') return; // Skip returned purchase order so supplier balance is reduced
         const amt = Math.round((pur.totalAmount || 0) * 100) / 100;
-        const purDate = new Date(pur.purchaseDate);
+        const purDate = new Date(pur.purchaseDate || pur.createdAt);
         allTimePurchased += amt;
 
         if (start && purDate < start) {
@@ -522,7 +529,7 @@ router.get('/supplier-aging', async (req, res) => {
           periodPurchased += amt;
         }
 
-        const days = getDaysDiff(pur.purchaseDate, now);
+        const days = getDaysDiff(pur.purchaseDate || pur.createdAt, now);
         if (days <= 30) current0to30 += amt;
         else if (days <= 60) days31to60 += amt;
         else if (days <= 90) days61to90 += amt;
@@ -531,8 +538,11 @@ router.get('/supplier-aging', async (req, res) => {
 
       const vendorTxs = transactions.filter(
         (tx) =>
-          tx.partyId === v.id ||
-          (tx.partyName && v.name && tx.partyName.toLowerCase().trim() === v.name.toLowerCase().trim())
+          (tx.partyId === v.id ||
+            (tx.partyName && v.name && tx.partyName.toLowerCase().trim() === v.name.toLowerCase().trim())) &&
+          tx.referenceNo !== 'CANCELLED' &&
+          !(tx.description && tx.description.includes('[DELETED')) &&
+          (tx.amount || 0) > 0
       );
 
       let allTimePayments = 0;
@@ -574,7 +584,7 @@ router.get('/supplier-aging', async (req, res) => {
           days61to90: Math.round(days61to90 * 100) / 100,
           daysOver90: Math.round(daysOver90 * 100) / 100,
         },
-        lastPurchaseDate: v.purchases[0] ? v.purchases[0].purchaseDate : null,
+        lastPurchaseDate: matchedPurchases[0] ? (matchedPurchases[0].purchaseDate || matchedPurchases[0].createdAt) : null,
       };
     });
 
@@ -684,13 +694,10 @@ router.get('/statement/:partyType/:partyId', async (req, res) => {
         });
       });
     } else if (partyType === 'Vendor') {
-      const vendor = await prisma.vendor.findUnique({
-        where: { id: partyId },
-        include: {
-          purchases: {
-            where: isTenant ? { userId } : {},
-            orderBy: { purchaseDate: 'asc' },
-          },
+      const vendor = await prisma.vendor.findFirst({
+        where: {
+          id: partyId,
+          ...(isTenant ? { OR: [{ userId }, { userId: null }] } : {}),
         },
       });
 
@@ -706,57 +713,86 @@ router.get('/statement/:partyType/:partyId', async (req, res) => {
         area: vendor.area || 'N/A'
       };
 
-      // Add Purchase Bills as CREDIT entries (+) and Purchase Returns as DEBIT entries (-)
-      vendor.purchases.forEach((pur) => {
+      // Fetch all purchases for this vendor & tenant
+      const purchases = await prisma.purchase.findMany({
+        where: {
+          ...(isTenant ? { userId } : {}),
+          OR: [
+            { vendorId: vendor.id },
+            { vendorName: vendor.name },
+            ...(vendor.vendorNo === 1 ? [{ vendor: { vendorNo: 1 } }] : []),
+          ],
+        },
+        orderBy: { purchaseDate: 'asc' },
+      });
+
+      // Add Purchase Bills as DEBIT entries (+) [Charges / Billed to our account]
+      // and Purchase Returns as CREDIT entries (-) [Reduction of balance]
+      purchases.forEach((pur) => {
         const amt = Math.round((pur.totalAmount || 0) * 100) / 100;
         allEntries.push({
           id: pur.id,
-          date: pur.purchaseDate,
+          date: pur.purchaseDate || pur.createdAt,
+          createdAt: pur.createdAt,
           voucherNo: `PUR-${pur.purchaseNo}`,
           type: 'Purchase Invoice',
-          debit: 0,
-          credit: amt,
+          debit: amt,
+          credit: 0,
           description: `Medicine Purchase Invoice #${pur.purchaseNo}`,
         });
 
         if (pur.isReturned || pur.status === 'Returned') {
           allEntries.push({
             id: `pur_ret_${pur.id}`,
-            date: pur.returnDate || pur.purchaseDate,
+            date: pur.returnDate || pur.purchaseDate || pur.createdAt,
+            createdAt: pur.createdAt,
             voucherNo: `PUR-RET-${pur.purchaseNo}`,
             type: 'Purchase Return',
-            debit: pur.totalAmount,
-            credit: 0,
+            debit: 0,
+            credit: amt,
             description: `Purchase Return for Invoice #${pur.purchaseNo}`,
           });
         }
       });
 
-      // Add Supplier Payments as DEBIT entries (-)
+      // Add Supplier Payments as CREDIT entries (-) [Payments reducing balance]
       const payments = await prisma.accountTransaction.findMany({
         where: {
           partyType: 'Vendor',
           ...(isTenant ? { userId } : {}),
-          OR: [{ partyId }, { partyName: vendor.name }],
+          OR: [{ partyId: vendor.id }, { partyName: vendor.name }],
         },
       });
 
       payments.forEach((p) => {
+        if (p.referenceNo === 'CANCELLED' || (p.description && p.description.includes('[DELETED')) || (p.amount || 0) <= 0) {
+          return;
+        }
         const amt = Math.round((p.amount || 0) * 100) / 100;
         allEntries.push({
           id: p.id,
           date: p.transactionDate || p.createdAt,
+          createdAt: p.createdAt,
           voucherNo: p.voucherNo,
           type: 'Supplier Payment',
-          debit: amt,
-          credit: 0,
+          debit: 0,
+          credit: amt,
           description: p.description || `Payment Released via ${p.paymentMethod}`,
         });
       });
     }
 
-    // Sort entries chronologically
-    allEntries.sort((a, b) => new Date(a.date) - new Date(b.date));
+    // Sort entries chronologically: prefer actual creation timestamp, or date
+    allEntries.sort((a, b) => {
+      const timeA = a.createdAt ? new Date(a.createdAt).getTime() : new Date(a.date).getTime();
+      const timeB = b.createdAt ? new Date(b.createdAt).getTime() : new Date(b.date).getTime();
+      if (timeA !== timeB) return timeA - timeB;
+      const isBillA = a.type.includes('Invoice');
+      const isBillB = b.type.includes('Invoice');
+      if (isBillA && !isBillB) return -1;
+      if (!isBillA && isBillB) return 1;
+      return 0;
+    });
 
     // Calculate Opening Balance prior to start date & filter period entries
     let openingBalance = 0;
@@ -767,20 +803,14 @@ router.get('/statement/:partyType/:partyId', async (req, res) => {
       const isBeforeStart = start && eDate < start;
       const isAfterEnd = end && eDate > end;
 
-      if (partyType === 'Customer') {
-        const netChange = (e.debit || 0) - (e.credit || 0);
-        if (isBeforeStart) {
-          openingBalance += netChange;
-        } else if (!isAfterEnd) {
-          periodEntries.push(e);
-        }
-      } else { // Vendor
-        const netChange = (e.credit || 0) - (e.debit || 0);
-        if (isBeforeStart) {
-          openingBalance += netChange;
-        } else if (!isAfterEnd) {
-          periodEntries.push(e);
-        }
+      // Both Customer and Vendor follow: netChange = debit (+) - credit (-)
+      // For Customer: Invoices (+), Receipts (-)
+      // For Vendor: Purchase Bills (+), Supplier Payments (-)
+      const netChange = (e.debit || 0) - (e.credit || 0);
+      if (isBeforeStart) {
+        openingBalance += netChange;
+      } else if (!isAfterEnd) {
+        periodEntries.push(e);
       }
     });
 
@@ -794,11 +824,7 @@ router.get('/statement/:partyType/:partyId', async (req, res) => {
       periodDebits += e.debit || 0;
       periodCredits += e.credit || 0;
 
-      if (partyType === 'Customer') {
-        runningBalance += (e.debit || 0) - (e.credit || 0);
-      } else {
-        runningBalance += (e.credit || 0) - (e.debit || 0);
-      }
+      runningBalance += (e.debit || 0) - (e.credit || 0);
       runningBalance = Math.round(runningBalance * 100) / 100;
 
       return {
@@ -891,24 +917,57 @@ router.post('/recheck-ledgers', async (req, res) => {
       }
     }
 
-    // 4. Audit party ID mapping for Vendor / Supplier transactions
-    const vendors = await prisma.vendor.findMany({ where: isTenant ? { OR: [{ userId }, { vendorNo: 1 }] } : {} });
-    for (const v of vendors) {
-      const unmappedVendorTxs = await prisma.accountTransaction.findMany({
-        where: {
-          partyType: 'Vendor',
-          partyId: null,
-          partyName: v.name,
-        },
-      });
+    // 4. Audit purchases mapping for Vendor / Supplier
+    const myVendors = await prisma.vendor.findMany({
+      where: isTenant ? { OR: [{ userId }, { userId: null }] } : {},
+    });
+    const defaultGenVendor = myVendors.find((v) => v.vendorNo === 1 && (!isTenant || v.userId === userId)) || myVendors.find((v) => v.vendorNo === 1);
 
-      for (const tx of unmappedVendorTxs) {
-        await prisma.accountTransaction.update({
-          where: { id: tx.id },
-          data: { partyId: v.id },
+    const tenantPurchases = await prisma.purchase.findMany({
+      where: tenantFilter,
+    });
+
+    for (const pur of tenantPurchases) {
+      let matchedVendor = myVendors.find((v) => v.id === pur.vendorId);
+      if (!matchedVendor && pur.vendorName) {
+        matchedVendor = myVendors.find((v) => v.name && v.name.toLowerCase().trim() === pur.vendorName.toLowerCase().trim());
+      }
+      if (!matchedVendor && (pur.vendorCode === '1' || (pur.vendorName && pur.vendorName.toLowerCase().includes('general')))) {
+        matchedVendor = defaultGenVendor;
+      }
+      if (matchedVendor && matchedVendor.id !== pur.vendorId) {
+        await prisma.purchase.update({
+          where: { id: pur.id },
+          data: { vendorId: matchedVendor.id },
         });
         correctedCount++;
-        details.push(`Linked transaction ${tx.voucherNo || tx.id} to Supplier/Vendor "${v.name}"`);
+        details.push(`Re-linked Purchase #${pur.purchaseNo} to correct Supplier "${matchedVendor.name}" (#${matchedVendor.vendorNo})`);
+      }
+    }
+
+    // 5. Audit party ID mapping for Vendor / Supplier transactions
+    const vendorTxs = await prisma.accountTransaction.findMany({
+      where: {
+        partyType: 'Vendor',
+        ...tenantFilter,
+      },
+    });
+
+    for (const tx of vendorTxs) {
+      let matchedVendor = myVendors.find((v) => v.id === tx.partyId);
+      if (!matchedVendor && tx.partyName) {
+        matchedVendor = myVendors.find((v) => v.name && v.name.toLowerCase().trim() === tx.partyName.toLowerCase().trim());
+      }
+      if (!matchedVendor && (tx.partyName && tx.partyName.toLowerCase().includes('general'))) {
+        matchedVendor = defaultGenVendor;
+      }
+      if (matchedVendor && matchedVendor.id !== tx.partyId) {
+        await prisma.accountTransaction.update({
+          where: { id: tx.id },
+          data: { partyId: matchedVendor.id },
+        });
+        correctedCount++;
+        details.push(`Re-linked payment ${tx.voucherNo || tx.id} to Supplier "${matchedVendor.name}" (#${matchedVendor.vendorNo})`);
       }
     }
 
@@ -916,7 +975,7 @@ router.post('/recheck-ledgers', async (req, res) => {
       success: true,
       correctedCount,
       customersAudited: customers.length,
-      vendorsAudited: vendors.length,
+      vendorsAudited: myVendors.length,
       invoicesAudited: invoices.length,
       details,
       message: correctedCount > 0
@@ -999,19 +1058,19 @@ router.post(['/voucher', '/transactions'], async (req, res) => {
     }
 
     const count = await prisma.accountTransaction.count();
-    const prefix = transactionType === 'CustomerReceipt' 
-      ? 'CRV' 
-      : transactionType === 'SupplierPayment' 
-      ? 'CPV' 
-      : transactionType === 'Expense' 
-      ? 'EXP' 
-      : transactionType === 'OwnerInvestment' 
-      ? 'OIV' 
-      : transactionType === 'ProfitWithdrawal'
-      ? 'OPW'
-      : transactionType === 'CapitalWithdrawal'
-      ? 'OCW'
-      : 'ODV';
+    const prefix = transactionType === 'CustomerReceipt'
+      ? 'CRV'
+      : transactionType === 'SupplierPayment'
+        ? 'CPV'
+        : transactionType === 'Expense'
+          ? 'EXP'
+          : transactionType === 'OwnerInvestment'
+            ? 'OIV'
+            : transactionType === 'ProfitWithdrawal'
+              ? 'OPW'
+              : transactionType === 'CapitalWithdrawal'
+                ? 'OCW'
+                : 'ODV';
     const voucherNo = `${prefix}-${String(count + 1001)}`;
 
     const newTx = await prisma.accountTransaction.create({
@@ -1126,7 +1185,7 @@ router.delete('/vouchers/:id', async (req, res) => {
         await prisma.hRPayroll.updateMany({
           where: { slipNo },
           data: { paymentStatus: 'Unpaid', paymentDate: null },
-        }).catch(() => {});
+        }).catch(() => { });
       }
     }
 

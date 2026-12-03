@@ -457,7 +457,7 @@ router.post('/google-login', async (req, res) => {
             defaultTaxRate: 0.0,
           },
         });
-      } catch (e) {}
+      } catch (e) { }
     } else {
       if (avatarUrl && user.avatarUrl !== avatarUrl) {
         user = await prisma.user.update({
