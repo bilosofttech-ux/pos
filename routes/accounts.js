@@ -489,9 +489,18 @@ router.get('/supplier-aging', async (req, res) => {
         ],
       }
       : {};
-    const vendors = await prisma.vendor.findMany({
+    const rawVendors = await prisma.vendor.findMany({
       where: vendorWhere,
     });
+    // Deduplicate by vendorNo, preferring tenant-owned vendor over userId: null fallback
+    const vendorMap = new Map();
+    for (const v of rawVendors) {
+      const existing = vendorMap.get(v.vendorNo);
+      if (!existing || (v.userId && !existing.userId)) {
+        vendorMap.set(v.vendorNo, v);
+      }
+    }
+    const vendors = Array.from(vendorMap.values());
 
     const tenantPurchases = await prisma.purchase.findMany({
       where: isTenant ? { userId } : {},

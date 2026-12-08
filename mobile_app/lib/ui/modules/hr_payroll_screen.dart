@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../../core/widgets/date_filter_bar.dart';
 import '../../providers/app_provider.dart';
 
 class HrPayrollScreen extends StatefulWidget {
@@ -19,6 +20,8 @@ class _HrPayrollScreenState extends State<HrPayrollScreen> with SingleTickerProv
   List<Map<String, dynamic>> _employees = [];
   List<Map<String, dynamic>> _payrolls = [];
   Map<String, dynamic> _ownerSummary = {};
+  String _dateFilter = 'all';
+  DateTime? _customDate;
 
   @override
   void initState() {
@@ -291,15 +294,27 @@ class _HrPayrollScreenState extends State<HrPayrollScreen> with SingleTickerProv
                       ),
                       const SizedBox(height: 14),
                       const Text('Owner Drawings History', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-                      const SizedBox(height: 8),
-                      ...drawings.map((d) => Card(
-                            margin: const EdgeInsets.only(bottom: 8),
-                            child: ListTile(
-                              title: Text(d['description']?.toString() ?? 'Owner Drawing', style: const TextStyle(fontWeight: FontWeight.w700)),
-                              subtitle: Text('${d['paymentMethod'] ?? 'Cash'} • ${Fmt.dateTime(d['createdAt'])}'),
-                              trailing: Text(Fmt.money(d['amount'], symbol: sym), style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.rose)),
-                            ),
-                          )),
+                      const SizedBox(height: 6),
+                      DateFilterBar(
+                        selected: _dateFilter,
+                        customDate: _customDate,
+                        onSelect: (v) => setState(() => _dateFilter = v),
+                        onPickCustomDate: (d) => setState(() {
+                          _customDate = d;
+                          _dateFilter = 'custom';
+                        }),
+                      ),
+                      const SizedBox(height: 6),
+                      ...drawings
+                          .where((d) => DateFilterBar.matches(d['createdAt'] ?? d['drawingDate'], _dateFilter, _customDate))
+                          .map((d) => Card(
+                                margin: const EdgeInsets.only(bottom: 8),
+                                child: ListTile(
+                                  title: Text(d['description']?.toString() ?? 'Owner Drawing', style: const TextStyle(fontWeight: FontWeight.w700)),
+                                  subtitle: Text('${d['paymentMethod'] ?? 'Cash'} • ${Fmt.dateTime(d['createdAt'])}'),
+                                  trailing: Text(Fmt.money(d['amount'], symbol: sym), style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.rose)),
+                                ),
+                              )),
                     ],
                   ),
                 ),

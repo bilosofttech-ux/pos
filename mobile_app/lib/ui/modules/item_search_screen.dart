@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../../core/widgets/date_filter_bar.dart';
 import '../../providers/app_provider.dart';
 
 class ItemSearchScreen extends StatefulWidget {
@@ -16,6 +17,8 @@ class _ItemSearchScreenState extends State<ItemSearchScreen> {
   final _searchCtrl = TextEditingController();
   bool _loading = false;
   List<Map<String, dynamic>> _results = [];
+  String _dateFilter = 'all';
+  DateTime? _customDate;
 
   @override
   void initState() {
@@ -49,12 +52,15 @@ class _ItemSearchScreenState extends State<ItemSearchScreen> {
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppProvider>();
+    final filtered = _results.where((r) {
+      return DateFilterBar.matches(r['invoiceDate'] ?? r['createdAt'], _dateFilter, _customDate);
+    }).toList();
     return Scaffold(
       appBar: AppBar(title: const Text('Item Sales History')),
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
             child: Row(
               children: [
                 Expanded(
@@ -69,16 +75,25 @@ class _ItemSearchScreenState extends State<ItemSearchScreen> {
               ],
             ),
           ),
+          DateFilterBar(
+            selected: _dateFilter,
+            customDate: _customDate,
+            onSelect: (v) => setState(() => _dateFilter = v),
+            onPickCustomDate: (d) => setState(() {
+              _customDate = d;
+              _dateFilter = 'custom';
+            }),
+          ),
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
-                : _results.isEmpty
+                : filtered.isEmpty
                     ? const EmptyState(icon: Icons.search_off, title: 'No item sales history found')
                     : ListView.builder(
                         padding: const EdgeInsets.symmetric(horizontal: 12),
-                        itemCount: _results.length,
+                        itemCount: filtered.length,
                         itemBuilder: (_, i) {
-                          final r = _results[i];
+                          final r = filtered[i];
                           return Card(
                             margin: const EdgeInsets.only(bottom: 8),
                             child: ListTile(

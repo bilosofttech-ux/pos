@@ -308,56 +308,124 @@ class _PosCheckoutScreenState extends State<PosCheckoutScreen> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) {
+          final app = context.read<AppProvider>();
+          final sym = app.currencySymbol;
+          final stock = Fmt.intVal(prod['stockQuantity']);
           final q = Fmt.intVal(qtyCtrl.text, 1);
           final b = Fmt.intVal(bonCtrl.text);
           final stp = Fmt.numVal(stpCtrl.text);
           final d = Fmt.numVal(discCtrl.text);
           final t = Fmt.numVal(staxCtrl.text);
-          final afterDisc = (stp * q) * (1 - d / 100);
+          final gross = stp * q;
+          final afterDisc = gross * (1 - d / 100);
           final net = afterDisc + (afterDisc * t / 100);
           final lineProfit = net - (costPrice * (q + b));
+          final stockColor = stock <= 0 ? AppColors.rose : (q + b > stock ? AppColors.amber : AppColors.emerald);
 
           return Padding(
-            padding: EdgeInsets.only(left: 16, right: 16, top: 16, bottom: MediaQuery.of(ctx).viewInsets.bottom + 16),
+            padding: EdgeInsets.only(left: 16, right: 16, top: 10, bottom: MediaQuery.of(ctx).viewInsets.bottom + 16),
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '${prod['name']} (Code: ${prod['productCode'] ?? '-'})',
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                        ),
+                  Center(
+                    child: Container(
+                      width: 42,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.grey.withValues(alpha: 0.4),
+                        borderRadius: BorderRadius.circular(4),
                       ),
-                      if (editIndex != null)
-                        TextButton(
-                          onPressed: () {
-                            setState(() => _cart.removeAt(editIndex));
-                            if (_isCounter1) _recCtrl.text = _cartTotal.toStringAsFixed(2);
-                            Navigator.pop(ctx);
-                          },
-                          child: const Text('Delete Row', style: TextStyle(color: AppColors.rose)),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  // Product Header Card
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Theme.of(ctx).colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Theme.of(ctx).dividerColor),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  StatusBadge(text: '#${prod['productCode'] ?? '-'}', color: AppColors.indigo),
+                                  const SizedBox(width: 6),
+                                  StatusBadge(
+                                    text: _isWholesaler ? 'WHOLESALE TP' : 'RETAIL',
+                                    color: _isWholesaler ? AppColors.amber : AppColors.purple,
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                prod['name']?.toString() ?? 'Product',
+                                style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                _showProfit
+                                    ? 'Retail: ${Fmt.money(prod['retailPrice'], symbol: sym)} • Cost: ${Fmt.money(costPrice, symbol: sym)}'
+                                    : 'Retail: ${Fmt.money(prod['retailPrice'], symbol: sym)}',
+                                style: TextStyle(fontSize: 12, color: Theme.of(ctx).colorScheme.onSurface.withValues(alpha: 0.7)),
+                              ),
+                            ],
+                          ),
                         ),
-                    ],
+                        const SizedBox(width: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: stockColor.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: stockColor.withValues(alpha: 0.45)),
+                          ),
+                          child: Column(
+                            children: [
+                              Text('STOCK', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: stockColor)),
+                              Text('$stock', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: stockColor)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                  Text(
-                    _showProfit
-                        ? 'Stock: ${Fmt.intVal(prod['stockQuantity'])} • Cost: ${Fmt.money(costPrice)} • Retail: ${Fmt.money(prod['retailPrice'])}'
-                        : 'Stock: ${Fmt.intVal(prod['stockQuantity'])} • Retail: ${Fmt.money(prod['retailPrice'])}',
-                    style: const TextStyle(fontSize: 12, color: AppColors.primaryLight),
-                  ),
+                  if (q + b > stock) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppColors.amber.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: AppColors.amber.withValues(alpha: 0.5)),
+                      ),
+                      child: Text(
+                        'Note: Requested ${q + b} units exceeds available stock ($stock).',
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.amber),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   if (batches.isNotEmpty) ...[
                     DropdownButtonFormField<String>(
                       isExpanded: true,
                       initialValue: batches.any((bt) => bt['batchNo'] == batchCtrl.text) ? batchCtrl.text : null,
-                      decoration: const InputDecoration(labelText: 'Select Available Batch'),
+                      decoration: const InputDecoration(
+                        labelText: 'Select Available Batch',
+                        prefixIcon: Icon(Icons.qr_code, size: 18),
+                      ),
                       items: batches.map((bt) {
                         return DropdownMenuItem(
                           value: bt['batchNo'].toString(),
@@ -372,14 +440,23 @@ class _PosCheckoutScreenState extends State<PosCheckoutScreen> {
                   ],
                   Row(
                     children: [
-                      Expanded(child: TextField(controller: batchCtrl, decoration: const InputDecoration(labelText: 'BATCH NO'))),
-                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: batchCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'BATCH NO',
+                            prefixIcon: Icon(Icons.layers_outlined, size: 18),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: TextField(
                           controller: stpCtrl,
                           keyboardType: TextInputType.number,
                           decoration: InputDecoration(
                             labelText: _isWholesaler ? 'SALE T.P [Wholesale]' : 'SALE T.P [Retail]',
+                            prefixIcon: const Icon(Icons.sell_outlined, size: 18),
                           ),
                           onChanged: (_) => setS(() {}),
                         ),
@@ -387,22 +464,48 @@ class _PosCheckoutScreenState extends State<PosCheckoutScreen> {
                     ],
                   ),
                   const SizedBox(height: 10),
+                  // QTY with +/- Steppers & BON
                   Row(
                     children: [
                       Expanded(
+                        flex: 3,
                         child: TextField(
                           controller: qtyCtrl,
                           keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(labelText: 'QTY'),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+                          decoration: InputDecoration(
+                            labelText: 'QTY',
+                            prefixIcon: IconButton(
+                              icon: const Icon(Icons.remove_circle_outline, color: AppColors.rose),
+                              onPressed: () {
+                                final cur = Fmt.intVal(qtyCtrl.text, 1);
+                                if (cur > 1) {
+                                  qtyCtrl.text = '${cur - 1}';
+                                  setS(() {});
+                                }
+                              },
+                            ),
+                            suffixIcon: IconButton(
+                              icon: const Icon(Icons.add_circle_outline, color: AppColors.emerald),
+                              onPressed: () {
+                                final cur = Fmt.intVal(qtyCtrl.text, 1);
+                                qtyCtrl.text = '${cur + 1}';
+                                setS(() {});
+                              },
+                            ),
+                          ),
                           onChanged: (_) => setS(() {}),
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 10),
                       Expanded(
+                        flex: 2,
                         child: TextField(
                           controller: bonCtrl,
                           keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(labelText: 'BON'),
+                          textAlign: TextAlign.center,
+                          decoration: const InputDecoration(labelText: 'BONUS'),
                           onChanged: (_) => setS(() {}),
                         ),
                       ),
@@ -415,16 +518,22 @@ class _PosCheckoutScreenState extends State<PosCheckoutScreen> {
                         child: TextField(
                           controller: staxCtrl,
                           keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(labelText: 'S.TAX %'),
+                          decoration: const InputDecoration(
+                            labelText: 'S.TAX %',
+                            prefixIcon: Icon(Icons.account_balance_outlined, size: 18),
+                          ),
                           onChanged: (_) => setS(() {}),
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: TextField(
                           controller: discCtrl,
                           keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(labelText: 'DISC %'),
+                          decoration: const InputDecoration(
+                            labelText: 'DISC %',
+                            prefixIcon: Icon(Icons.percent, size: 18),
+                          ),
                           onChanged: (_) => setS(() {}),
                         ),
                       ),
@@ -454,67 +563,108 @@ class _PosCheckoutScreenState extends State<PosCheckoutScreen> {
                       ),
                     ),
                   Container(
-                    padding: const EdgeInsets.all(10),
+                    padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: AppColors.emerald.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(12),
                       border: Border.all(color: AppColors.emerald.withValues(alpha: 0.35)),
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          _showProfit ? 'Item Profit: ${Fmt.money(lineProfit)}' : 'Item Profit: Hidden',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: _showProfit ? (lineProfit < 0 ? AppColors.rose : AppColors.emerald) : Colors.grey,
-                          ),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Total Units: ${q + b} (${q}Q + ${b}B)',
+                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                            ),
+                            Text(
+                              _showProfit ? 'Item Profit: ${Fmt.money(lineProfit, symbol: sym)}' : 'Item Profit: Locked',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: _showProfit ? (lineProfit < 0 ? AppColors.rose : AppColors.emerald) : Colors.grey,
+                              ),
+                            ),
+                          ],
                         ),
-                        Text('NET: ${Fmt.money(net)}',
-                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: AppColors.emerald)),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            const Text('NET AMOUNT', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800)),
+                            Text(
+                              Fmt.money(net, symbol: sym),
+                              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: AppColors.emerald),
+                            ),
+                          ],
+                        ),
                       ],
                     ),
                   ),
                   const SizedBox(height: 12),
-                  ElevatedButton.icon(
-                    icon: const Icon(Icons.add_shopping_cart),
-                    label: Text(editIndex == null ? 'Add to Invoice' : 'Update Line Item'),
-                    onPressed: () async {
-                      if (lineProfit < 0) {
-                        final ok = await _confirmLossWarning(
-                          'This item (${prod['name']}) is being sold at a LOSS (below cost price). Do you still want to add it?',
-                        );
-                        if (!ok) return;
-                      }
-                      final row = <String, dynamic>{
-                        'productId': prod['id'],
-                        'code': prod['productCode'] ?? '',
-                        'name': prod['name'] ?? '',
-                        'batchNo': batchCtrl.text.trim().isEmpty ? 'B-101' : batchCtrl.text.trim(),
-                        'stp': stp,
-                        'costPrice': costPrice,
-                        'retailPrice': Fmt.numVal(prod['retailPrice']),
-                        'stockQuantity': Fmt.intVal(prod['stockQuantity']),
-                        'quantity': q,
-                        'bonus': b,
-                        'salesTax': t,
-                        'discount': d,
-                        'netAmount': double.parse(net.toStringAsFixed(2)),
-                      };
-                      setState(() {
-                        _activeProduct = prod;
-                        if (editIndex != null) {
-                          _cart[editIndex] = row;
-                        } else {
-                          _cart.add(row);
-                        }
-                        if (_isCounter1) {
-                          _recCtrl.text = _cartTotal.toStringAsFixed(2);
-                        }
-                      });
-                      if (ctx.mounted) Navigator.pop(ctx);
-                    },
+                  Row(
+                    children: [
+                      if (editIndex != null) ...[
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.rose,
+                            side: const BorderSide(color: AppColors.rose),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                          ),
+                          icon: const Icon(Icons.delete_outline, size: 18),
+                          label: const Text('Remove'),
+                          onPressed: () {
+                            setState(() => _cart.removeAt(editIndex));
+                            if (_isCounter1) _recCtrl.text = _cartTotal.toStringAsFixed(2);
+                            Navigator.pop(ctx);
+                          },
+                        ),
+                        const SizedBox(width: 10),
+                      ],
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
+                          icon: const Icon(Icons.add_shopping_cart),
+                          label: Text(editIndex == null ? 'Add to Invoice' : 'Update Line Item'),
+                          onPressed: () async {
+                            if (lineProfit < 0) {
+                              final ok = await _confirmLossWarning(
+                                'This item (${prod['name']}) is being sold at a LOSS (below cost price). Do you still want to add it?',
+                              );
+                              if (!ok) return;
+                            }
+                            final row = <String, dynamic>{
+                              'productId': prod['id'],
+                              'code': prod['productCode'] ?? '',
+                              'name': prod['name'] ?? '',
+                              'batchNo': batchCtrl.text.trim().isEmpty ? 'B-101' : batchCtrl.text.trim(),
+                              'stp': stp,
+                              'costPrice': costPrice,
+                              'retailPrice': Fmt.numVal(prod['retailPrice']),
+                              'stockQuantity': Fmt.intVal(prod['stockQuantity']),
+                              'quantity': q,
+                              'bonus': b,
+                              'salesTax': t,
+                              'discount': d,
+                              'netAmount': double.parse(net.toStringAsFixed(2)),
+                            };
+                            setState(() {
+                              _activeProduct = prod;
+                              if (editIndex != null) {
+                                _cart[editIndex] = row;
+                              } else {
+                                _cart.add(row);
+                              }
+                              if (_isCounter1) {
+                                _recCtrl.text = _cartTotal.toStringAsFixed(2);
+                              }
+                            });
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          },
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -527,10 +677,14 @@ class _PosCheckoutScreenState extends State<PosCheckoutScreen> {
 
   void _openProductPicker() {
     final qCtrl = TextEditingController();
+    final sym = context.read<AppProvider>().currencySymbol;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) {
           final q = qCtrl.text.trim().toLowerCase();
@@ -544,37 +698,177 @@ class _PosCheckoutScreenState extends State<PosCheckoutScreen> {
                 }).toList();
 
           return SizedBox(
-            height: MediaQuery.of(ctx).size.height * 0.8,
+            height: MediaQuery.of(ctx).size.height * 0.84,
             child: Column(
               children: [
+                const SizedBox(height: 10),
+                Container(
+                  width: 42,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey.withValues(alpha: 0.4),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
                 Padding(
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Select Product', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                          Text(
+                            '${matches.length} item(s) available',
+                            style: TextStyle(fontSize: 11.5, color: Theme.of(ctx).colorScheme.onSurface.withValues(alpha: 0.6)),
+                          ),
+                        ],
+                      ),
+                      StatusBadge(
+                        text: _isWholesaler ? 'WHOLESALE TP' : 'RETAIL PRICE',
+                        color: _isWholesaler ? AppColors.amber : AppColors.purple,
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
                   child: AppSearchField(
                     controller: qCtrl,
-                    hint: 'Search Item Name, Code, or Formula/Salt...',
+                    hint: 'Search name, code, formula/salt, barcode...',
                     onChanged: (_) => setS(() {}),
                   ),
                 ),
                 Expanded(
-                  child: ListView.builder(
-                    itemCount: matches.length,
-                    itemBuilder: (_, i) {
-                      final p = matches[i];
-                      final price = _unitPriceFor(p);
-                      return ListTile(
-                        title: Text(p['name'] ?? '', style: const TextStyle(fontWeight: FontWeight.w700)),
-                        subtitle: Text(
-                          'Code: ${p['productCode'] ?? '-'} • Salt: ${p['genericName'] ?? '-'} • Stock: ${Fmt.intVal(p['stockQuantity'])} • Batch: ${p['batchNo'] ?? 'B-101'}',
-                          style: const TextStyle(fontSize: 11.5),
+                  child: matches.isEmpty
+                      ? const EmptyState(icon: Icons.search_off, title: 'No matching products')
+                      : ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
+                          itemCount: matches.length,
+                          itemBuilder: (_, i) {
+                            final p = matches[i];
+                            final price = _unitPriceFor(p);
+                            final stock = Fmt.intVal(p['stockQuantity']);
+                            final minStock = Fmt.intVal(p['minStock'], 10);
+                            final qtyColor = stock <= 0
+                                ? AppColors.rose
+                                : stock <= minStock
+                                    ? AppColors.amber
+                                    : AppColors.emerald;
+                            final salt = (p['genericName'] ?? '').toString().trim();
+
+                            return Card(
+                              margin: const EdgeInsets.only(bottom: 10),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(16),
+                                onTap: () {
+                                  Navigator.pop(ctx);
+                                  _openLineEntryModal(p);
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Row(
+                                    crossAxisAlignment: CrossAxisAlignment.center,
+                                    children: [
+                                      // Prominent Stock / QTY Badge on the left
+                                      Container(
+                                        width: 64,
+                                        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+                                        decoration: BoxDecoration(
+                                          color: qtyColor.withValues(alpha: 0.14),
+                                          borderRadius: BorderRadius.circular(12),
+                                          border: Border.all(color: qtyColor.withValues(alpha: 0.45), width: 1.2),
+                                        ),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              'QTY',
+                                              style: TextStyle(
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: qtyColor,
+                                                letterSpacing: 0.5,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              '$stock',
+                                              style: TextStyle(
+                                                fontSize: 18,
+                                                fontWeight: FontWeight.w900,
+                                                color: qtyColor,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              p['name'] ?? '',
+                                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Wrap(
+                                              spacing: 6,
+                                              runSpacing: 4,
+                                              children: [
+                                                StatusBadge(text: '#${p['productCode'] ?? '-'}', color: AppColors.indigo),
+                                                StatusBadge(text: 'Batch: ${p['batchNo'] ?? 'B-101'}', color: AppColors.cyan),
+                                              ],
+                                            ),
+                                            if (salt.isNotEmpty) ...[
+                                              const SizedBox(height: 4),
+                                              Text(
+                                                'Formula: $salt',
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  color: Theme.of(ctx).colorScheme.onSurface.withValues(alpha: 0.65),
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Column(
+                                        crossAxisAlignment: CrossAxisAlignment.end,
+                                        children: [
+                                          Text(
+                                            Fmt.money(price, symbol: sym),
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w900,
+                                              fontSize: 15,
+                                              color: AppColors.primaryLight,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            _isWholesaler ? 'Wholesale TP' : 'Retail Price',
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w700,
+                                              color: _isWholesaler ? AppColors.amber : AppColors.purple,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
                         ),
-                        trailing: Text(Fmt.money(price), style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.primaryLight)),
-                        onTap: () {
-                          Navigator.pop(ctx);
-                          _openLineEntryModal(p);
-                        },
-                      );
-                    },
-                  ),
                 ),
               ],
             ),
@@ -610,36 +904,49 @@ class _PosCheckoutScreenState extends State<PosCheckoutScreen> {
     setState(() => _submitting = true);
     try {
       final app = context.read<AppProvider>();
-      final res = await app.api.post('/invoices', body: {
-        'customerId': _selectedCustomer?['id'],
-        'customerCode': _selectedCustomer?['accountNo'] ?? 1,
-        'customerName': _selectedCustomer?['name'] ?? 'Counter Sale',
-        'customerAddress': _selectedCustomer?['address'] ?? 'Local Wholesale Market',
-        'salesman': _salesmanCtrl.text.trim().isEmpty ? 'Counter Cashier' : _salesmanCtrl.text.trim(),
-        'totalAmount': double.parse(total.toStringAsFixed(2)),
-        'paymentMethod': _isCounter1 ? 'Cash' : _paymentMethod,
-        'paidAmount': double.parse(paidAmt.toStringAsFixed(2)),
-        'cashPaid': double.parse(cashPaid.toStringAsFixed(2)),
-        'bankPaid': double.parse(bankPaid.toStringAsFixed(2)),
-        'bankRef': _bankRefCtrl.text.trim(),
-        'items': _cart,
-      });
+      final custName = _selectedCustomer?['name'] ?? 'Counter Sale';
+      final res = await app.api.postWithOfflineQueue(
+        '/invoices',
+        offlineLabel: 'POS Sale ($custName • ${Fmt.money(total, symbol: app.currencySymbol)})',
+        body: {
+          'customerId': _selectedCustomer?['id'],
+          'customerCode': _selectedCustomer?['accountNo'] ?? 1,
+          'customerName': custName,
+          'customerAddress': _selectedCustomer?['address'] ?? 'Local Wholesale Market',
+          'salesman': _salesmanCtrl.text.trim().isEmpty ? 'Counter Cashier' : _salesmanCtrl.text.trim(),
+          'totalAmount': double.parse(total.toStringAsFixed(2)),
+          'paymentMethod': _isCounter1 ? 'Cash' : _paymentMethod,
+          'paidAmount': double.parse(paidAmt.toStringAsFixed(2)),
+          'cashPaid': double.parse(cashPaid.toStringAsFixed(2)),
+          'bankPaid': double.parse(bankPaid.toStringAsFixed(2)),
+          'bankRef': _bankRefCtrl.text.trim(),
+          'items': _cart,
+        },
+      );
 
-      final invNo = res['invoiceNo']?.toString() ?? '$_nextInvoiceNo';
+      final isOfflineQueued = res is Map && res['queuedOffline'] == true;
+      final invNo = isOfflineQueued
+          ? 'OFFLINE-$_nextInvoiceNo'
+          : (res['invoiceNo']?.toString() ?? '$_nextInvoiceNo');
       if (mounted) {
         Navigator.pop(context);
         showDialog(
           context: context,
           builder: (ctx) => AlertDialog(
-            title: const Row(
+            title: Row(
               children: [
-                Icon(Icons.check_circle, color: AppColors.emerald),
-                SizedBox(width: 8),
-                Text('Invoice Saved'),
+                Icon(
+                  isOfflineQueued ? Icons.cloud_upload_outlined : Icons.check_circle,
+                  color: isOfflineQueued ? AppColors.amber : AppColors.emerald,
+                ),
+                const SizedBox(width: 8),
+                Text(isOfflineQueued ? 'Saved Offline' : 'Invoice Saved'),
               ],
             ),
             content: Text(
-              'Invoice #$invNo saved!\nCustomer: ${_selectedCustomer?['name'] ?? 'Counter Sale'}\nG. Total: ${Fmt.money(total, symbol: app.currencySymbol)}\nReceived: ${Fmt.money(paidAmt, symbol: app.currencySymbol)}',
+              isOfflineQueued
+                  ? 'No WiFi detected. Invoice queued offline ($invNo).\nCustomer: $custName\nG. Total: ${Fmt.money(total, symbol: app.currencySymbol)}\n\nTap "Sync Now" on the Dashboard or More menu once WiFi reconnects.'
+                  : 'Invoice #$invNo saved!\nCustomer: $custName\nG. Total: ${Fmt.money(total, symbol: app.currencySymbol)}\nReceived: ${Fmt.money(paidAmt, symbol: app.currencySymbol)}',
             ),
             actions: [
               ElevatedButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
@@ -919,6 +1226,28 @@ class _PosCheckoutScreenState extends State<PosCheckoutScreen> {
                 const SizedBox(height: 6),
 
                 // 3. Cart Line Items List (with Code, Batch, Sale T.P, Qty, Bon, S.Tax, Disc, Net)
+                if (_cart.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 2, 12, 4),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'INVOICE ITEMS (${_cart.length})',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.5,
+                            color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.65),
+                          ),
+                        ),
+                        Text(
+                          'Total Units: ${_cart.fold<int>(0, (s, e) => s + Fmt.intVal(e['quantity'], 1) + Fmt.intVal(e['bonus']))}',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.primaryLight),
+                        ),
+                      ],
+                    ),
+                  ),
                 Expanded(
                   child: _cart.isEmpty
                       ? const EmptyState(
@@ -931,24 +1260,194 @@ class _PosCheckoutScreenState extends State<PosCheckoutScreen> {
                           itemCount: _cart.length,
                           itemBuilder: (_, i) {
                             final it = _cart[i];
+                            final q = Fmt.intVal(it['quantity'], 1);
+                            final bon = Fmt.intVal(it['bonus']);
+                            final stp = Fmt.numVal(it['stp']);
+                            final retailP = Fmt.numVal(it['retailPrice']);
+                            final discPct = Fmt.numVal(it['discount']);
+                            final taxPct = Fmt.numVal(it['salesTax']);
+                            final gross = stp * q;
+                            final discCutAmt = gross * (discPct / 100);
+                            final net = Fmt.numVal(it['netAmount']);
+                            final isLoss = net < (Fmt.numVal(it['costPrice']) * (q + bon));
+                            final retailOffPct = (retailP > 0 && stp < retailP)
+                                ? ((retailP - stp) / retailP) * 100
+                                : 0.0;
+
                             return Card(
-                              margin: const EdgeInsets.only(bottom: 6),
-                              child: ListTile(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(16),
                                 onTap: () {
                                   final p = _products.firstWhere((e) => e['id'] == it['productId'], orElse: () => it);
                                   _openLineEntryModal(p, editIndex: i);
                                 },
-                                title: Text(
-                                  '#${it['code']} ${it['name']}',
-                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
-                                ),
-                                subtitle: Text(
-                                  'Batch: ${it['batchNo']} • T.P: ${Fmt.money(it['stp'], symbol: sym)} • Qty: ${it['quantity']} + Bon: ${it['bonus']}\nS.Tax: ${it['salesTax']}% • Disc: ${it['discount']}%',
-                                  style: const TextStyle(fontSize: 11.5),
-                                ),
-                                trailing: Text(
-                                  Fmt.money(it['netAmount'], symbol: sym),
-                                  style: const TextStyle(fontWeight: FontWeight.w900, color: AppColors.emerald, fontSize: 14),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      // Row 1: SR# + Name + Net Amount
+                                      Row(
+                                        children: [
+                                          Container(
+                                            width: 24,
+                                            height: 24,
+                                            alignment: Alignment.center,
+                                            decoration: BoxDecoration(
+                                              color: AppColors.primary.withValues(alpha: 0.15),
+                                              borderRadius: BorderRadius.circular(7),
+                                            ),
+                                            child: Text(
+                                              '${i + 1}',
+                                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: AppColors.primaryLight),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              '${it['name']}',
+                                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                          if (isLoss)
+                                            const Padding(
+                                              padding: EdgeInsets.only(right: 6),
+                                              child: StatusBadge(text: 'LOSS', color: AppColors.rose),
+                                            ),
+                                          Column(
+                                            crossAxisAlignment: CrossAxisAlignment.end,
+                                            children: [
+                                              if (discPct > 0)
+                                                Text(
+                                                  Fmt.money(gross, symbol: sym),
+                                                  style: const TextStyle(
+                                                    fontSize: 11,
+                                                    decoration: TextDecoration.lineThrough,
+                                                    color: Colors.grey,
+                                                  ),
+                                                ),
+                                              Text(
+                                                Fmt.money(net, symbol: sym),
+                                                style: TextStyle(
+                                                  fontWeight: FontWeight.w900,
+                                                  fontSize: 15.5,
+                                                  color: isLoss ? AppColors.rose : AppColors.emerald,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 8),
+                                      // Row 2: Detail badges
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 4,
+                                        children: [
+                                          StatusBadge(text: '#${it['code']}', color: AppColors.indigo),
+                                          StatusBadge(text: 'Batch: ${it['batchNo']}', color: AppColors.cyan),
+                                          StatusBadge(text: 'T.P: ${Fmt.money(stp, symbol: sym)}', color: AppColors.primaryLight),
+                                          if (retailOffPct >= 0.5)
+                                            StatusBadge(
+                                              text: '${retailOffPct.toStringAsFixed(1)}% off MRP',
+                                              color: AppColors.amber,
+                                            ),
+                                          StatusBadge(
+                                            text: discPct > 0
+                                                ? 'Disc: ${discPct.toStringAsFixed(discPct % 1 == 0 ? 0 : 1)}% (-${Fmt.money(discCutAmt, symbol: sym)})'
+                                                : 'Disc: 0%',
+                                            color: discPct > 0 ? AppColors.purple : Colors.grey,
+                                          ),
+                                          if (bon > 0) StatusBadge(text: 'Bon: $bon', color: AppColors.amber),
+                                          if (taxPct > 0) StatusBadge(text: 'Tax: $taxPct%', color: AppColors.amber),
+                                        ],
+                                      ),
+                                      const Divider(height: 16),
+                                      // Row 3: Inline Qty Stepper + Edit + Remove
+                                      Row(
+                                        children: [
+                                          Container(
+                                            decoration: BoxDecoration(
+                                              color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
+                                              borderRadius: BorderRadius.circular(10),
+                                              border: Border.all(color: Theme.of(context).dividerColor),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                InkWell(
+                                                  borderRadius: BorderRadius.circular(10),
+                                                  onTap: () {
+                                                    setState(() {
+                                                      if (q > 1) {
+                                                        it['quantity'] = q - 1;
+                                                        _recalcLine(it);
+                                                      } else {
+                                                        _cart.removeAt(i);
+                                                      }
+                                                      if (_isCounter1) _recCtrl.text = _cartTotal.toStringAsFixed(2);
+                                                    });
+                                                  },
+                                                  child: const Padding(
+                                                    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                                    child: Icon(Icons.remove, size: 16, color: AppColors.rose),
+                                                  ),
+                                                ),
+                                                Padding(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                                                  child: Text(
+                                                    'QTY: $q',
+                                                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13),
+                                                  ),
+                                                ),
+                                                InkWell(
+                                                  borderRadius: BorderRadius.circular(10),
+                                                  onTap: () {
+                                                    setState(() {
+                                                      it['quantity'] = q + 1;
+                                                      _recalcLine(it);
+                                                      if (_isCounter1) _recCtrl.text = _cartTotal.toStringAsFixed(2);
+                                                    });
+                                                  },
+                                                  child: const Padding(
+                                                    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                                    child: Icon(Icons.add, size: 16, color: AppColors.emerald),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          const Spacer(),
+                                          TextButton.icon(
+                                            style: TextButton.styleFrom(
+                                              visualDensity: VisualDensity.compact,
+                                              foregroundColor: AppColors.primaryLight,
+                                            ),
+                                            icon: const Icon(Icons.edit_outlined, size: 16),
+                                            label: const Text('Edit', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                                            onPressed: () {
+                                              final p = _products.firstWhere((e) => e['id'] == it['productId'], orElse: () => it);
+                                              _openLineEntryModal(p, editIndex: i);
+                                            },
+                                          ),
+                                          IconButton(
+                                            visualDensity: VisualDensity.compact,
+                                            tooltip: 'Remove item',
+                                            icon: const Icon(Icons.delete_outline, size: 18, color: AppColors.rose),
+                                            onPressed: () {
+                                              setState(() {
+                                                _cart.removeAt(i);
+                                                if (_isCounter1) _recCtrl.text = _cartTotal.toStringAsFixed(2);
+                                              });
+                                            },
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             );

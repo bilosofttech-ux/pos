@@ -253,31 +253,66 @@ class _ProductMasterScreenState extends State<ProductMasterScreen> {
                           final p = filtered[i];
                           final stock = Fmt.intVal(p['stockQuantity']);
                           final minS = Fmt.intVal(p['minStock'], 10);
+                          final qtyColor = stock <= 0
+                              ? AppColors.rose
+                              : stock <= minS
+                                  ? AppColors.amber
+                                  : AppColors.emerald;
                           return Card(
-                            margin: const EdgeInsets.only(bottom: 8),
-                            child: ListTile(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(16),
                               onTap: () => _openProductForm(existing: p),
-                              title: Text(p['name'] ?? '', style: const TextStyle(fontWeight: FontWeight.w800)),
-                              subtitle: Text(
-                                '#${p['productCode'] ?? '-'} • ${p['category'] ?? 'General'} • TP: ${Fmt.money(p['tradePrice'], symbol: sym)} • Ret: ${Fmt.money(p['retailPrice'], symbol: sym)}',
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  StatusBadge(
-                                    text: 'Qty: $stock',
-                                    color: stock <= 0
-                                        ? AppColors.rose
-                                        : stock <= minS
-                                            ? AppColors.amber
-                                            : AppColors.emerald,
-                                  ),
-                                  IconButton(
-                                    icon: const Icon(Icons.delete_outline, color: AppColors.rose, size: 20),
-                                    onPressed: () => _deleteProduct(p),
-                                  ),
-                                ],
+                              child: Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 60,
+                                      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+                                      decoration: BoxDecoration(
+                                        color: qtyColor.withValues(alpha: 0.14),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(color: qtyColor.withValues(alpha: 0.45)),
+                                      ),
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text('QTY', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: qtyColor)),
+                                          Text('$stock', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: qtyColor)),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(p['name'] ?? '', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
+                                          const SizedBox(height: 4),
+                                          Wrap(
+                                            spacing: 6,
+                                            runSpacing: 4,
+                                            children: [
+                                              StatusBadge(text: '#${p['productCode'] ?? '-'}', color: AppColors.indigo),
+                                              StatusBadge(text: (p['category'] ?? 'General').toString(), color: AppColors.cyan),
+                                              StatusBadge(text: 'Batch: ${p['batchNo'] ?? 'B-101'}', color: AppColors.purple),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            'TP: ${Fmt.money(p['tradePrice'], symbol: sym)} • Retail: ${Fmt.money(p['retailPrice'], symbol: sym)}',
+                                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.primaryLight),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.delete_outline, color: AppColors.rose, size: 20),
+                                      onPressed: () => _deleteProduct(p),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           );

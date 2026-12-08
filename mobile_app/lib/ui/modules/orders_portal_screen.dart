@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../../core/widgets/date_filter_bar.dart';
 import '../../providers/app_provider.dart';
 import 'sale_invoice_screen.dart';
 
@@ -17,6 +18,8 @@ class _OrdersPortalScreenState extends State<OrdersPortalScreen> {
   bool _loading = true;
   List<Map<String, dynamic>> _orders = [];
   String _filter = 'ALL';
+  String _dateFilter = 'all';
+  DateTime? _customDate;
 
   @override
   void initState() {
@@ -142,14 +145,24 @@ class _OrdersPortalScreenState extends State<OrdersPortalScreen> {
                       return;
                     }
                     try {
-                      await app.api.post('/orders', body: {
-                        'customerName': custCtrl.text.trim().isEmpty ? 'Market Booker Customer' : custCtrl.text.trim(),
-                        'customerPhone': phoneCtrl.text.trim(),
-                        'bookerName': bookerCtrl.text.trim(),
-                        'notes': notesCtrl.text.trim(),
-                        'items': selectedItems,
-                      });
-                      if (ctx.mounted) Navigator.pop(ctx);
+                      final cust = custCtrl.text.trim().isEmpty ? 'Market Booker Customer' : custCtrl.text.trim();
+                      final res = await app.api.postWithOfflineQueue(
+                        '/orders',
+                        offlineLabel: 'Booking Order ($cust)',
+                        body: {
+                          'customerName': cust,
+                          'customerPhone': phoneCtrl.text.trim(),
+                          'bookerName': bookerCtrl.text.trim(),
+                          'notes': notesCtrl.text.trim(),
+                          'items': selectedItems,
+                        },
+                      );
+                      if (ctx.mounted) {
+                        Navigator.pop(ctx);
+                        if (res is Map && res['queuedOffline'] == true) {
+                          showAppSnack(ctx, 'Saved offline — tap Sync Now when WiFi reconnects.');
+                        }
+                      }
                       _loadOrders();
                     } catch (e) {
                       if (ctx.mounted) showAppSnack(ctx, 'Failed: $e', isError: true);
@@ -178,9 +191,11 @@ class _OrdersPortalScreenState extends State<OrdersPortalScreen> {
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppProvider>();
-    final filtered = _filter == 'ALL'
-        ? _orders
-        : _orders.where((o) => (o['status'] ?? 'PENDING').toString().toUpperCase() == _filter).toList();
+    final filtered = _orders.where((o) {
+      final stMatch = _filter == 'ALL' || (o['status'] ?? 'PENDING').toString().toUpperCase() == _filter;
+      if (!stMatch) return false;
+      return DateFilterBar.matches(o['createdAt'] ?? o['orderDate'], _dateFilter, _customDate);
+    }).toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -194,9 +209,18 @@ class _OrdersPortalScreenState extends State<OrdersPortalScreen> {
       ),
       body: Column(
         children: [
+          DateFilterBar(
+            selected: _dateFilter,
+            customDate: _customDate,
+            onSelect: (v) => setState(() => _dateFilter = v),
+            onPickCustomDate: (d) => setState(() {
+              _customDate = d;
+              _dateFilter = 'custom';
+            }),
+          ),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             child: Row(
               children: ['ALL', 'PENDING', 'BILLED', 'CANCELLED'].map((s) {
                 return Padding(
@@ -214,9 +238,9 @@ class _OrdersPortalScreenState extends State<OrdersPortalScreen> {
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
                 : filtered.isEmpty
-                    ? const EmptyState(icon: Icons.shopping_bag_outlined, title: 'No orders found')
+                    ? const EmptyState(icon: Icons.shopping_bag_outlined, title: 'No orders found for selected filter')
                     : ListView.builder(
-                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 80),
+                        padding: const EdgeInsets.fromLTRB(12, 4, 12, 80),
                         itemCount: filtered.length,
                         itemBuilder: (_, i) {
                           final o = filtered[i];
@@ -228,7 +252,11 @@ class _OrdersPortalScreenState extends State<OrdersPortalScreen> {
                                   : AppColors.amber;
                           return Card(
                             margin: const EdgeInsets.only(bottom: 10),
-                            child: Padding(
+                            child: Container(
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border(left: BorderSide(color: color, width: 4)),
+                              ),
                               padding: const EdgeInsets.all(14),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -243,8 +271,13 @@ class _OrdersPortalScreenState extends State<OrdersPortalScreen> {
                                   const SizedBox(height: 6),
                                   Text('${o['customerName'] ?? ''} • Booker: ${o['bookerName'] ?? '-'}'),
                                   Text(
+                                    Fmt.dateTime(o['createdAt'] ?? o['orderDate']),
+                                    style: TextStyle(fontSize: 11.5, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
                                     '${o['totalItems'] ?? (o['items'] as List?)?.length ?? 0} items • ${Fmt.money(o['totalAmount'], symbol: app.currencySymbol)}',
-                                    style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.primaryLight),
+                                    style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.primaryLight),
                                   ),
                                   if (st == 'PENDING') ...[
                                     const SizedBox(height: 10),

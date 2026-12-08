@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../../core/widgets/date_filter_bar.dart';
 import '../../providers/app_provider.dart';
 
 class FixedAssetsScreen extends StatefulWidget {
@@ -16,6 +17,8 @@ class _FixedAssetsScreenState extends State<FixedAssetsScreen> {
   bool _loading = true;
   List<Map<String, dynamic>> _assets = [];
   Map<String, dynamic> _netWorth = {};
+  String _dateFilter = 'all';
+  DateTime? _customDate;
 
   @override
   void initState() {
@@ -114,11 +117,23 @@ class _FixedAssetsScreenState extends State<FixedAssetsScreen> {
                 ),
                 const SizedBox(height: 12),
                 const Text('Registered Fixed Assets', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 8),
-                if (_assets.isEmpty)
-                  const EmptyState(icon: Icons.business_center_outlined, title: 'No fixed assets registered')
+                const SizedBox(height: 4),
+                DateFilterBar(
+                  selected: _dateFilter,
+                  customDate: _customDate,
+                  onSelect: (v) => setState(() => _dateFilter = v),
+                  onPickCustomDate: (d) => setState(() {
+                    _customDate = d;
+                    _dateFilter = 'custom';
+                  }),
+                ),
+                const SizedBox(height: 6),
+                if (_assets.where((a) => DateFilterBar.matches(a['purchaseDate'] ?? a['createdAt'], _dateFilter, _customDate)).isEmpty)
+                  const EmptyState(icon: Icons.business_center_outlined, title: 'No fixed assets found')
                 else
-                  ..._assets.map((a) => Card(
+                  ..._assets
+                      .where((a) => DateFilterBar.matches(a['purchaseDate'] ?? a['createdAt'], _dateFilter, _customDate))
+                      .map((a) => Card(
                         margin: const EdgeInsets.only(bottom: 8),
                         child: ListTile(
                           title: Text(a['name']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w800)),

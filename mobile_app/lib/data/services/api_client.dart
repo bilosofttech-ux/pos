@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'sync_service.dart';
 
 class ApiException implements Exception {
   final int statusCode;
@@ -23,12 +24,18 @@ class ApiClient {
   String? userId;
   String? userRole;
   void Function()? onTrialExpired;
+  SyncService? syncService;
+  void Function()? onOfflineQueueChanged;
+  void Function(bool offline)? onConnectivityChanged;
 
   ApiClient({
     required this.baseUrl,
     this.userId,
     this.userRole,
     this.onTrialExpired,
+    this.syncService,
+    this.onOfflineQueueChanged,
+    this.onConnectivityChanged,
   });
 
   Map<String, String> _headers() {
@@ -86,9 +93,62 @@ class ApiClient {
     );
   }
 
-  Future<dynamic> get(String path, {Map<String, dynamic>? query}) async {
-    final res = await http.get(_uri(path, query), headers: _headers()).timeout(const Duration(seconds: 30));
-    return _handleResponse(res);
+  Future<dynamic> get(
+    String path, {
+    Map<String, dynamic>? query,
+    bool useCacheOnOffline = true,
+  }) async {
+    try {
+      final res = await http
+          .get(_uri(path, query), headers: _headers())
+          .timeout(const Duration(seconds: 30));
+      final data = _handleResponse(res);
+      onConnectivityChanged?.call(false);
+      if (syncService != null && !path.contains('/sync/pull')) {
+        await syncService!.cacheGetResponse(path, query, data);
+      }
+      return data;
+    } catch (e) {
+      if (useCacheOnOffline && syncService != null && SyncService.isNetworkError(e)) {
+        final cached = await syncService!.getCachedResponse(path, query);
+        if (cached != null) {
+          onConnectivityChanged?.call(true);
+          return cached;
+        }
+      }
+      rethrow;
+    }
+  }
+
+  Future<dynamic> postWithOfflineQueue(
+    String path, {
+    dynamic body,
+    Map<String, dynamic>? query,
+    required String offlineLabel,
+  }) async {
+    try {
+      final data = await post(path, body: body, query: query);
+      onConnectivityChanged?.call(false);
+      return data;
+    } catch (e) {
+      if (syncService != null && SyncService.isNetworkError(e)) {
+        final id = await syncService!.enqueueOperation(
+          method: 'POST',
+          path: path,
+          body: body,
+          query: query,
+          label: offlineLabel,
+        );
+        onConnectivityChanged?.call(true);
+        onOfflineQueueChanged?.call();
+        return {
+          'queuedOffline': true,
+          'offlineId': id,
+          'message': 'Saved offline — tap Sync when WiFi reconnects.',
+        };
+      }
+      rethrow;
+    }
   }
 
   Future<dynamic> post(String path, {dynamic body, Map<String, dynamic>? query}) async {

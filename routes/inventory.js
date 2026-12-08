@@ -157,11 +157,11 @@ router.post('/adjust', async (req, res) => {
     let newStock = previousStock;
 
     // Calculate new stock based on adjustment type
-    if (['Damaged', 'Expired', 'Return', 'AdjustmentOut'].includes(adjustmentType)) {
+    if (['Damaged', 'Expired', 'Return', 'AdjustmentOut', 'Remove'].includes(adjustmentType)) {
       newStock = Math.max(0, previousStock - qtyNumber);
     } else if (['PhysicalCount'].includes(adjustmentType)) {
       newStock = qtyNumber; // Set exact counted stock
-    } else if (['AdjustmentIn'].includes(adjustmentType)) {
+    } else if (['AdjustmentIn', 'Add'].includes(adjustmentType)) {
       newStock = previousStock + qtyNumber;
     }
 

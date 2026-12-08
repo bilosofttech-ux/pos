@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import '../data/services/api_client.dart';
 import '../data/services/storage_service.dart';
+import '../data/services/sync_service.dart';
 
 class AppProvider extends ChangeNotifier {
   final StorageService _storage = StorageService();
+  final SyncService _syncService = SyncService();
+  SyncService get syncService => _syncService;
   late ApiClient api;
 
   bool _isInitialized = false;
@@ -37,14 +40,74 @@ class AppProvider extends ChangeNotifier {
   String _baseUrl = StorageService.defaultBaseUrl;
   String get baseUrl => _baseUrl;
 
+  bool _isSyncing = false;
+  bool get isSyncing => _isSyncing;
+
+  bool _isOffline = false;
+  bool get isOffline => _isOffline;
+
+  int _pendingSyncCount = 0;
+  int get pendingSyncCount => _pendingSyncCount;
+
+  DateTime? _lastSyncAt;
+  DateTime? get lastSyncAt => _lastSyncAt;
+
   AppProvider() {
-    api = ApiClient(
-      baseUrl: _baseUrl,
+    api = _buildApiClient(_baseUrl);
+  }
+
+  ApiClient _buildApiClient(String url, {String? userId, String? userRole}) {
+    return ApiClient(
+      baseUrl: url,
+      userId: userId,
+      userRole: userRole,
+      syncService: _syncService,
       onTrialExpired: () {
         _isTrialExpired = true;
         notifyListeners();
       },
+      onOfflineQueueChanged: () {
+        refreshSyncStatus();
+      },
+      onConnectivityChanged: (offline) {
+        if (_isOffline != offline) {
+          _isOffline = offline;
+          notifyListeners();
+        }
+      },
     );
+  }
+
+  Future<void> refreshSyncStatus() async {
+    _pendingSyncCount = await _syncService.getPendingCount();
+    _lastSyncAt = await _syncService.getLastSyncAt();
+    notifyListeners();
+  }
+
+  Future<SyncResult> syncNow() async {
+    if (_isSyncing) {
+      return SyncResult(
+        success: false,
+        remainingQueueCount: _pendingSyncCount,
+        errorMessage: 'Sync already in progress',
+        syncedAt: _lastSyncAt,
+      );
+    }
+    _isSyncing = true;
+    notifyListeners();
+    try {
+      final result = await _syncService.syncNow(api);
+      _pendingSyncCount = result.remainingQueueCount;
+      _lastSyncAt = result.syncedAt ?? await _syncService.getLastSyncAt();
+      if (result.success) {
+        _isOffline = false;
+        await refreshSessionData();
+      }
+      return result;
+    } finally {
+      _isSyncing = false;
+      notifyListeners();
+    }
   }
 
   Future<void> init() async {
@@ -54,15 +117,14 @@ class AppProvider extends ChangeNotifier {
     _currentUser = await _storage.getUser();
     _company = await _storage.getCompany();
 
-    api = ApiClient(
-      baseUrl: _baseUrl,
+    api = _buildApiClient(
+      _baseUrl,
       userId: _currentUser?['id']?.toString(),
       userRole: _currentUser?['role']?.toString(),
-      onTrialExpired: () {
-        _isTrialExpired = true;
-        notifyListeners();
-      },
     );
+
+    _pendingSyncCount = await _syncService.getPendingCount();
+    _lastSyncAt = await _syncService.getLastSyncAt();
 
     _isInitialized = true;
     notifyListeners();

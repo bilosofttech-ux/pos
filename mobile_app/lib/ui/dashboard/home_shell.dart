@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common_widgets.dart';
@@ -73,6 +74,30 @@ class _HomeShellState extends State<HomeShell> {
   }
 }
 
+Future<void> _runCloudSync(BuildContext context, AppProvider app) async {
+  final res = await app.syncNow();
+  if (!context.mounted) return;
+  if (res.success) {
+    final pushedPart = res.pushedCount > 0 ? 'Pushed ${res.pushedCount} offline item(s) • ' : '';
+    final warnPart = res.itemErrors.isNotEmpty ? ' (${res.itemErrors.length} warning(s))' : '';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          '${pushedPart}Database synced (${res.pulledProducts} items, ${res.pulledInvoices} invoices)$warnPart',
+        ),
+        backgroundColor: res.itemErrors.isNotEmpty ? AppColors.amber : AppColors.emerald,
+      ),
+    );
+  } else {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(res.errorMessage ?? 'Sync failed. Check WiFi connection.'),
+        backgroundColor: AppColors.rose,
+      ),
+    );
+  }
+}
+
 class _DashboardHome extends StatelessWidget {
   final void Function(Widget screen) onOpenModule;
   const _DashboardHome({required this.onOpenModule});
@@ -141,6 +166,42 @@ class _DashboardHome extends StatelessWidget {
             ],
           ),
           IconButton(
+            tooltip: 'Sync Database',
+            onPressed: app.isSyncing ? null : () => _runCloudSync(context, app),
+            icon: app.isSyncing
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Icon(
+                        app.pendingSyncCount > 0
+                            ? Icons.cloud_upload_outlined
+                            : (app.isOffline ? Icons.cloud_off : Icons.cloud_sync_outlined),
+                        color: app.pendingSyncCount > 0
+                            ? AppColors.amber
+                            : (app.isOffline ? AppColors.rose : null),
+                      ),
+                      if (app.pendingSyncCount > 0)
+                        Positioned(
+                          right: -4,
+                          top: -4,
+                          child: Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: const BoxDecoration(color: AppColors.amber, shape: BoxShape.circle),
+                            child: Text(
+                              '${app.pendingSyncCount}',
+                              style: const TextStyle(color: Colors.black, fontSize: 9, fontWeight: FontWeight.w900),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+          IconButton(
             tooltip: 'Refresh',
             icon: const Icon(Icons.refresh),
             onPressed: app.refreshSessionData,
@@ -150,6 +211,40 @@ class _DashboardHome extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(14),
         children: [
+          if (app.pendingSyncCount > 0 || app.isOffline)
+            Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: (app.pendingSyncCount > 0 ? AppColors.amber : AppColors.rose).withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: (app.pendingSyncCount > 0 ? AppColors.amber : AppColors.rose).withValues(alpha: 0.4),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    app.pendingSyncCount > 0 ? Icons.cloud_upload_outlined : Icons.wifi_off,
+                    color: app.pendingSyncCount > 0 ? AppColors.amber : AppColors.rose,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      app.pendingSyncCount > 0
+                          ? '${app.pendingSyncCount} offline transaction(s) waiting to sync'
+                          : 'Offline mode — showing cached store data',
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: app.isSyncing ? null : () => _runCloudSync(context, app),
+                    child: Text(app.isSyncing ? 'Syncing...' : 'Sync Now', style: const TextStyle(fontWeight: FontWeight.w900)),
+                  ),
+                ],
+              ),
+            ),
           if (!isLicensed && trialDays != null)
             Container(
               margin: const EdgeInsets.only(bottom: 14),
@@ -182,26 +277,89 @@ class _DashboardHome extends StatelessWidget {
             ),
 
           // Quick Launch Banner
-          Row(
-            children: [
-              Expanded(
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(backgroundColor: AppColors.emerald, padding: const EdgeInsets.symmetric(vertical: 14)),
-                  icon: const Icon(Icons.point_of_sale),
-                  label: const Text('New POS Sale'),
-                  onPressed: () => onOpenModule(const PosCheckoutScreen()),
-                ),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFF0F766E), Color(0xFF1E3A8A)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(backgroundColor: AppColors.indigo, padding: const EdgeInsets.symmetric(vertical: 14)),
-                  icon: const Icon(Icons.add_shopping_cart),
-                  label: const Text('Add Purchase'),
-                  onPressed: () => onOpenModule(const PurchasesScreen(initialTab: 1)),
+              borderRadius: BorderRadius.circular(18),
+              boxShadow: [
+                BoxShadow(
+                  color: AppColors.primary.withValues(alpha: 0.25),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
                 ),
-              ),
-            ],
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'CLOUDPOS & ERP COMMAND HUB',
+                          style: TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.8),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          storeName,
+                          style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w900),
+                        ),
+                      ],
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: Colors.white24),
+                      ),
+                      child: Text(
+                        app.isPharmacy ? 'PHARMACY' : 'GENERAL',
+                        style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.emerald,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        icon: const Icon(Icons.point_of_sale, size: 18),
+                        label: const Text('POS Checkout'),
+                        onPressed: () => onOpenModule(const PosCheckoutScreen()),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          foregroundColor: const Color(0xFF0F172A),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        icon: const Icon(Icons.add_shopping_cart, size: 18),
+                        label: const Text('Add Purchase'),
+                        onPressed: () => onOpenModule(const PurchasesScreen(initialTab: 1)),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 16),
           Row(
@@ -284,11 +442,58 @@ class _SettingsTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppProvider>();
+    final lastSyncText = app.lastSyncAt == null
+        ? 'Never synced yet'
+        : 'Last synced: ${DateFormat('dd MMM, hh:mm a').format(app.lastSyncAt!)}';
+
     return Scaffold(
       appBar: AppBar(title: const Text('Settings & Admin')),
       body: ListView(
         padding: const EdgeInsets.all(14),
         children: [
+          Card(
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              leading: CircleAvatar(
+                backgroundColor: (app.pendingSyncCount > 0
+                        ? AppColors.amber
+                        : (app.isOffline ? AppColors.rose : AppColors.emerald))
+                    .withValues(alpha: 0.16),
+                child: Icon(
+                  app.pendingSyncCount > 0
+                      ? Icons.cloud_upload_outlined
+                      : (app.isOffline ? Icons.cloud_off : Icons.cloud_done_outlined),
+                  color: app.pendingSyncCount > 0
+                      ? AppColors.amber
+                      : (app.isOffline ? AppColors.rose : AppColors.emerald),
+                ),
+              ),
+              title: const Text('Cloud Database Sync', style: TextStyle(fontWeight: FontWeight.w800)),
+              subtitle: Text(
+                app.pendingSyncCount > 0
+                    ? '${app.pendingSyncCount} offline item(s) pending • $lastSyncText'
+                    : lastSyncText,
+                style: const TextStyle(fontSize: 12),
+              ),
+              trailing: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: app.pendingSyncCount > 0 ? AppColors.amber : AppColors.primary,
+                  foregroundColor: app.pendingSyncCount > 0 ? Colors.black : Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                ),
+                onPressed: app.isSyncing ? null : () => _runCloudSync(context, app),
+                icon: app.isSyncing
+                    ? const SizedBox(
+                        width: 15,
+                        height: 15,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Icon(Icons.sync, size: 17),
+                label: Text(app.isSyncing ? 'Syncing' : 'Sync Now', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
           Card(
             child: Column(
               children: [

@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/common_widgets.dart';
+import '../../core/widgets/date_filter_bar.dart';
 import '../../providers/app_provider.dart';
 
 class SupplierClaimsScreen extends StatefulWidget {
@@ -17,6 +18,8 @@ class _SupplierClaimsScreenState extends State<SupplierClaimsScreen> {
   List<Map<String, dynamic>> _claims = [];
   List<Map<String, dynamic>> _vendors = [];
   List<Map<String, dynamic>> _products = [];
+  String _dateFilter = 'all';
+  DateTime? _customDate;
 
   @override
   void initState() {
@@ -129,6 +132,9 @@ class _SupplierClaimsScreenState extends State<SupplierClaimsScreen> {
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppProvider>();
+    final filtered = _claims.where((c) {
+      return DateFilterBar.matches(c['createdAt'] ?? c['claimDate'], _dateFilter, _customDate);
+    }).toList();
     return Scaffold(
       appBar: AppBar(
         title: const Text('Supplier Claims & Returns'),
@@ -139,35 +145,50 @@ class _SupplierClaimsScreenState extends State<SupplierClaimsScreen> {
         icon: const Icon(Icons.assignment_return),
         label: const Text('New Claim'),
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _claims.isEmpty
-              ? const EmptyState(icon: Icons.assignment_return_outlined, title: 'No supplier claims yet')
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 80),
-                  itemCount: _claims.length,
-                  itemBuilder: (_, i) {
-                    final c = _claims[i];
-                    final st = (c['status'] ?? 'Pending').toString();
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      child: ListTile(
-                        title: Text('${c['claimNo'] ?? 'Claim'} • ${c['vendor']?['name'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w800)),
-                        subtitle: Text('${c['reason'] ?? ''} • ${Fmt.date(c['createdAt'])}'),
-                        trailing: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Text(Fmt.money(c['totalAmount'], symbol: app.currencySymbol), style: const TextStyle(fontWeight: FontWeight.w800)),
-                            const SizedBox(height: 4),
-                            StatusBadge(text: st, color: st == 'Settled' ? AppColors.emerald : AppColors.amber),
-                          ],
-                        ),
-                        onTap: st == 'Pending' ? () => _updateStatus(c['id'].toString(), 'Settled') : null,
+      body: Column(
+        children: [
+          DateFilterBar(
+            selected: _dateFilter,
+            customDate: _customDate,
+            onSelect: (v) => setState(() => _dateFilter = v),
+            onPickCustomDate: (d) => setState(() {
+              _customDate = d;
+              _dateFilter = 'custom';
+            }),
+          ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : filtered.isEmpty
+                    ? const EmptyState(icon: Icons.assignment_return_outlined, title: 'No supplier claims found')
+                    : ListView.builder(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 80),
+                        itemCount: filtered.length,
+                        itemBuilder: (_, i) {
+                          final c = filtered[i];
+                          final st = (c['status'] ?? 'Pending').toString();
+                          return Card(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            child: ListTile(
+                              title: Text('${c['claimNo'] ?? 'Claim'} • ${c['vendor']?['name'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w800)),
+                              subtitle: Text('${c['reason'] ?? ''} • ${Fmt.date(c['createdAt'])}'),
+                              trailing: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Text(Fmt.money(c['totalAmount'], symbol: app.currencySymbol), style: const TextStyle(fontWeight: FontWeight.w800)),
+                                  const SizedBox(height: 4),
+                                  StatusBadge(text: st, color: st == 'Settled' ? AppColors.emerald : AppColors.amber),
+                                ],
+                              ),
+                              onTap: st == 'Pending' ? () => _updateStatus(c['id'].toString(), 'Settled') : null,
+                            ),
+                          );
+                        },
                       ),
-                    );
-                  },
-                ),
+          ),
+        ],
+      ),
     );
   }
 }
