@@ -1,0 +1,89 @@
+name: Build Android Release AAB
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'mobile_app/**'
+      - '.github/workflows/build-android-aab.yml'
+  workflow_dispatch:
+
+jobs:
+  build-aab:
+    name: Build Signed Play Store .aab
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter (Stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Configure Android Release Keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          PASS="${KEYSTORE_PASS:-CloudPos2026!Key}"
+          ALIAS="${KEY_ALIAS:-upload}"
+          KPASS="${KEY_PASS:-$PASS}"
+
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > mobile_app/android/app/upload-keystore.jks
+          else
+            keytool -genkey -v \
+              -keystore mobile_app/android/app/upload-keystore.jks \
+              -storetype JKS \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -alias "$ALIAS" \
+              -storepass "$PASS" \
+              -keypass "$KPASS" \
+              -dname "CN=Bilosoft Tech, OU=Mobile, O=Bilosoft Tech, L=Karachi, ST=Sindh, C=PK"
+          fi
+
+          cat <<EOF > mobile_app/android/key.properties
+          storePassword=$PASS
+          keyPassword=$KPASS
+          keyAlias=$ALIAS
+          storeFile=upload-keystore.jks
+          EOF
+
+      - name: Install Flutter dependencies
+        working-directory: mobile_app
+        run: flutter pub get
+
+      - name: Run Flutter analyzer
+        working-directory: mobile_app
+        continue-on-error: true
+        run: flutter analyze
+
+      - name: Build Android App Bundle (.aab)
+        working-directory: mobile_app
+        run: flutter build appbundle --release
+
+      - name: Upload Release .aab Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudpos-erp-release-aab
+          path: mobile_app/build/app/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+
+      - name: Upload Keystore Backup (keep safe for future updates)
+        uses: actions/upload-artifact@v4
+        with:
+          name: upload-keystore-backup
+          path: mobile_app/android/app/upload-keystore.jks

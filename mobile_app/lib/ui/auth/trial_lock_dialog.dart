@@ -70,7 +70,7 @@ class _TrialLockDialogState extends State<TrialLockDialog> {
             controller: _keyCtrl,
             decoration: const InputDecoration(
               labelText: 'License Key',
-              hintText: 'POS-XXXX-XXXX-XXXX',
+              hintText: 'BILOPOS-XXXX-XXXX-XXXX',
             ),
           ),
         ],
