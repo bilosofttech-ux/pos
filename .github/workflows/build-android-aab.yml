@@ -55,12 +55,7 @@ jobs:
               -dname "CN=Bilosoft Tech, OU=Mobile, O=Bilosoft Tech, L=Karachi, ST=Sindh, C=PK"
           fi
 
-          cat <<EOF > mobile_app/android/key.properties
-          storePassword=$PASS
-          keyPassword=$KPASS
-          keyAlias=$ALIAS
-          storeFile=upload-keystore.jks
-          EOF
+          printf "storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n" "$PASS" "$KPASS" "$ALIAS" > mobile_app/android/key.properties
 
       - name: Install Flutter dependencies
         working-directory: mobile_app
@@ -73,7 +68,16 @@ jobs:
 
       - name: Build Android App Bundle (.aab)
         working-directory: mobile_app
-        run: flutter build appbundle --release
+        run: |
+          set -o pipefail
+          flutter build appbundle --release 2>&1 | tee ../build_aab.log
+
+      - name: Upload Build Log on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-aab-log
+          path: build_aab.log
 
       - name: Upload Release .aab Artifact
         uses: actions/upload-artifact@v4
