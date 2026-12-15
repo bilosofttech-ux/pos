@@ -643,6 +643,59 @@ export default function Home() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeWindow, currentUser, mainViewMode, sidebarOpen]);
 
+  // Fetch live notifications (Pending online orders & in-transit market requisitions)
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    let cancelled = false;
+    const fetchNotifications = async () => {
+      try {
+        const [ordersRes, reqsRes] = await Promise.all([
+          apiClient.get('/orders?status=PENDING').catch(() => []),
+          apiClient.get('/inventory/market-requisitions').catch(() => []),
+        ]);
+        if (cancelled) return;
+        const list = [];
+        if (Array.isArray(ordersRes)) {
+          ordersRes.forEach((o) => {
+            list.push({
+              id: `ord-${o.id}`,
+              type: 'order',
+              title: `New Online Order #${o.orderNo || o.id?.slice(0, 6)}`,
+              subtitle: `${o.customerName || 'Customer'} • Rs. ${Number(o.totalAmount || 0).toLocaleString()}`,
+              raw: o,
+            });
+          });
+        }
+        if (Array.isArray(reqsRes)) {
+          reqsRes
+            .filter((r) => r.status === 'IN_TRANSIT')
+            .forEach((r) => {
+              list.push({
+                id: `req-${r.id}`,
+                type: 'requisition',
+                title: `Market Purchase #${r.reqNo}`,
+                subtitle: `${r.purchaserName || 'Purchaser'} • Rs. ${Number(r.totalAmount || 0).toLocaleString()}`,
+                raw: r,
+              });
+            });
+        }
+        setNotifications(list);
+      } catch (e) {}
+    };
+    fetchNotifications();
+    const nInterval = setInterval(fetchNotifications, 8000);
+    window.addEventListener('new_booking_order', fetchNotifications);
+    window.addEventListener('refresh_pending_orders', fetchNotifications);
+    window.addEventListener('market_requisition_notification', fetchNotifications);
+    return () => {
+      cancelled = true;
+      clearInterval(nInterval);
+      window.removeEventListener('new_booking_order', fetchNotifications);
+      window.removeEventListener('refresh_pending_orders', fetchNotifications);
+      window.removeEventListener('market_requisition_notification', fetchNotifications);
+    };
+  }, [currentUser?.id]);
+
   const handleModuleSelect = (moduleId) => {
     if (moduleId === 'exit') {
       handleLogout();
@@ -835,59 +888,6 @@ export default function Home() {
       </ErrorBoundary>
     );
   }
-
-  // Fetch live notifications (Pending online orders & in-transit market requisitions)
-  useEffect(() => {
-    if (!currentUser?.id) return;
-    let cancelled = false;
-    const fetchNotifications = async () => {
-      try {
-        const [ordersRes, reqsRes] = await Promise.all([
-          apiClient.get('/orders?status=PENDING').catch(() => []),
-          apiClient.get('/inventory/market-requisitions').catch(() => []),
-        ]);
-        if (cancelled) return;
-        const list = [];
-        if (Array.isArray(ordersRes)) {
-          ordersRes.forEach((o) => {
-            list.push({
-              id: `ord-${o.id}`,
-              type: 'order',
-              title: `New Online Order #${o.orderNo || o.id?.slice(0, 6)}`,
-              subtitle: `${o.customerName || 'Customer'} • Rs. ${Number(o.totalAmount || 0).toLocaleString()}`,
-              raw: o,
-            });
-          });
-        }
-        if (Array.isArray(reqsRes)) {
-          reqsRes
-            .filter((r) => r.status === 'IN_TRANSIT')
-            .forEach((r) => {
-              list.push({
-                id: `req-${r.id}`,
-                type: 'requisition',
-                title: `Market Purchase #${r.reqNo}`,
-                subtitle: `${r.purchaserName || 'Purchaser'} • Rs. ${Number(r.totalAmount || 0).toLocaleString()}`,
-                raw: r,
-              });
-            });
-        }
-        setNotifications(list);
-      } catch (e) {}
-    };
-    fetchNotifications();
-    const nInterval = setInterval(fetchNotifications, 8000);
-    window.addEventListener('new_booking_order', fetchNotifications);
-    window.addEventListener('refresh_pending_orders', fetchNotifications);
-    window.addEventListener('market_requisition_notification', fetchNotifications);
-    return () => {
-      cancelled = true;
-      clearInterval(nInterval);
-      window.removeEventListener('new_booking_order', fetchNotifications);
-      window.removeEventListener('refresh_pending_orders', fetchNotifications);
-      window.removeEventListener('market_requisition_notification', fetchNotifications);
-    };
-  }, [currentUser?.id]);
 
   // Notification Bell Icon + Dropdown for Top Header
   const renderNotificationBell = () => (
