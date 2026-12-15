@@ -78,6 +78,8 @@ import {
   Clock,
   ShieldCheck,
   Lock,
+  Bell,
+  MoreVertical,
 } from 'lucide-react';
 import apiClient from '../services/apiClient';
 import { getActiveBusinessConfig, getActiveBusinessType } from '../utils/businessConfig';
@@ -87,6 +89,7 @@ export default function Home() {
   const [showDownloadModal, setShowDownloadModal] = useState(false);
   const [showTrialModal, setShowTrialModal] = useState(false);
   const [isLicensed, setIsLicensed] = useState(false);
+  const [serverTrialStatus, setServerTrialStatus] = useState(null);
   const [, setTrialTick] = useState(0);
 
   // Check if current URL is the standalone customer order portal
@@ -160,6 +163,9 @@ export default function Home() {
     return 'light';
   });
   const [showGlobalOrdersModal, setShowGlobalOrdersModal] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [showNotifDropdown, setShowNotifDropdown] = useState(false);
+  const [notifications, setNotifications] = useState([]);
 
   // Currently Editing Purchase Bill Object
   const [editingPurchase, setEditingPurchase] = useState(null);
@@ -216,15 +222,71 @@ export default function Home() {
 
   // Synchronize official tamper-proof trial & license status with MySQL backend
   useEffect(() => {
-    if (!currentUser?.id) return;
-    apiClient
-      .get(`/users/trial-status?userId=${currentUser.id}`)
-      .then((res) => {
-        if (res && res.isLicensed) {
-          setIsLicensed(true);
-        }
-      })
-      .catch(() => null);
+    if (!currentUser?.id) {
+      setIsLicensed(false);
+      setServerTrialStatus(null);
+      return;
+    }
+
+    let cancelled = false;
+    const syncTrialStatus = () => {
+      apiClient
+        .get(`/users/trial-status?userId=${currentUser.id}`)
+        .then((res) => {
+          if (cancelled || !res) return;
+          setServerTrialStatus(res);
+          const licensed = Boolean(res.isLicensed);
+          setIsLicensed(licensed);
+          if (licensed) {
+            safeStorage.setItem(`pos_licensed_${currentUser.id}`, 'true');
+          } else {
+            safeStorage.removeItem(`pos_licensed_${currentUser.id}`);
+          }
+          if (res.isLicensed !== undefined) {
+            setCurrentUser((prev) => {
+              if (!prev) return prev;
+              const nextUser = {
+                ...prev,
+                isLicensed: licensed,
+                licenseType: res.licenseType || prev.licenseType,
+                licenseExpiresAt: res.licenseExpiresAt || prev.licenseExpiresAt,
+                packagePolicy: res.packagePolicy || prev.packagePolicy,
+              };
+              safeStorage.setItem('pos_current_user', JSON.stringify(nextUser));
+              return nextUser;
+            });
+          }
+          if (res.isExpired && !licensed) {
+            setShowTrialModal(true);
+          }
+        })
+        .catch(() => null);
+    };
+
+    syncTrialStatus();
+    const pollId = setInterval(syncTrialStatus, 60000);
+    window.addEventListener('focus', syncTrialStatus);
+
+    const handleTrialExpiredEvent = () => {
+      if (cancelled) return;
+      setIsLicensed(false);
+      setServerTrialStatus((prev) => ({
+        ...(prev || {}),
+        isLicensed: false,
+        isExpired: true,
+        daysRemaining: 0,
+        elapsedDays: 30,
+      }));
+      setShowTrialModal(true);
+    };
+    window.addEventListener('pos_trial_expired', handleTrialExpiredEvent);
+
+    return () => {
+      cancelled = true;
+      clearInterval(pollId);
+      window.removeEventListener('focus', syncTrialStatus);
+      window.removeEventListener('pos_trial_expired', handleTrialExpiredEvent);
+    };
   }, [currentUser?.id]);
 
   // Sync mainViewMode to localStorage
@@ -353,6 +415,8 @@ export default function Home() {
     } catch (e) {}
 
     setCurrentUser(null);
+    setIsLicensed(false);
+    setServerTrialStatus(null);
     setShowLoginModal(true);
     setMainViewMode('app');
     setActiveWindow('menu');
@@ -378,17 +442,25 @@ export default function Home() {
   const getTrialInfo = () => {
     if (!currentUser) return { daysRemaining: 30, elapsedDays: 0, totalDays: 30, isExpired: false, isLicensed: false };
 
-    const userLicensed =
-      isLicensed ||
-      currentUser.isLicensed ||
-      (typeof window !== 'undefined' && safeStorage.getItem(`pos_licensed_${currentUser.id}`) === 'true');
+    const userLicensed = Boolean(
+      serverTrialStatus?.isLicensed ||
+        isLicensed ||
+        currentUser.isLicensed ||
+        currentUser.role === 'SuperAdmin' ||
+        (typeof window !== 'undefined' && safeStorage.getItem(`pos_licensed_${currentUser.id}`) === 'true')
+    );
     if (userLicensed) {
       return { daysRemaining: 999, elapsedDays: 0, totalDays: 30, isExpired: false, isLicensed: true };
     }
 
+    if (serverTrialStatus && serverTrialStatus.isExpired) {
+      return { daysRemaining: 0, elapsedDays: 30, totalDays: 30, isExpired: true, isLicensed: false };
+    }
+
     let startTimestamp = null;
-    if (currentUser.createdAt) {
-      startTimestamp = new Date(currentUser.createdAt).getTime();
+    const rawCreated = serverTrialStatus?.createdAt || currentUser.createdAt;
+    if (rawCreated) {
+      startTimestamp = new Date(rawCreated).getTime();
     }
     if (!startTimestamp || isNaN(startTimestamp)) {
       const savedStart = safeStorage.getItem(`pos_trial_start_${currentUser.id}`);
@@ -402,10 +474,12 @@ export default function Home() {
 
     const MS_PER_DAY = 1000 * 60 * 60 * 24;
     const trialDurationMs = 30 * MS_PER_DAY;
-    const expiresAtMs = startTimestamp + trialDurationMs;
+    const expiresAtMs = serverTrialStatus?.expiresAt
+      ? new Date(serverTrialStatus.expiresAt).getTime()
+      : startTimestamp + trialDurationMs;
     const msRemaining = expiresAtMs - Date.now();
 
-    // Deducts each day gone in real time
+    // Deducts each day gone in real time and ends automatically after 30 days
     const daysRemaining = Math.max(0, Math.ceil(msRemaining / MS_PER_DAY));
     const elapsedDays = Math.min(30, Math.max(0, 30 - daysRemaining));
     const isExpired = msRemaining <= 0;
@@ -430,6 +504,7 @@ export default function Home() {
     safeStorage.setItem(`pos_licensed_${currentUser.id}`, 'true');
     safeStorage.setItem(`pos_license_key_${currentUser.id}`, key);
     setIsLicensed(true);
+    setServerTrialStatus({ isLicensed: true, isExpired: false, daysRemaining: 999, elapsedDays: 0 });
     if (updatedUser) {
       const merged = { ...currentUser, ...updatedUser, isLicensed: true };
       setCurrentUser(merged);
@@ -499,6 +574,9 @@ export default function Home() {
             ...currentUser,
             role: liveData.role,
             permissions: liveData.permissions,
+            ...(liveData.isLicensed !== undefined ? { isLicensed: liveData.isLicensed } : {}),
+            ...(liveData.licenseType ? { licenseType: liveData.licenseType } : {}),
+            ...(liveData.packagePolicy ? { packagePolicy: liveData.packagePolicy } : {}),
           };
 
           if (safeStorage.getItem('pos_current_user')) {
@@ -542,6 +620,10 @@ export default function Home() {
       if (mainViewMode !== 'app' || !currentUser) return;
 
       if (e.key === 'Escape') {
+        if (sidebarOpen) {
+          setSidebarOpen(false);
+          return;
+        }
         setActiveWindow('menu');
         return;
       }
@@ -559,12 +641,18 @@ export default function Home() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeWindow, currentUser, mainViewMode]);
+  }, [activeWindow, currentUser, mainViewMode, sidebarOpen]);
 
   const handleModuleSelect = (moduleId) => {
     if (moduleId === 'exit') {
       handleLogout();
     } else {
+      const pkgAllowed = currentUser?.packagePolicy?.allowedWindows;
+      if (isLicensed && Array.isArray(pkgAllowed) && !pkgAllowed.includes(moduleId)) {
+        alert(`🔒 Package Limit: "${moduleId}" is not included in your current plan (${currentUser?.packagePolicy?.name}). Upgrade to Full Access Package (Rs. 8,000/year) to unlock.`);
+        setShowTrialModal(true);
+        return;
+      }
       if (checkPermissionForWindow(moduleId)) {
         setActiveWindow(moduleId);
         setMainViewMode('app');
@@ -720,11 +808,20 @@ export default function Home() {
           currentUser={currentUser}
           onLogout={handleLogout}
           onOpenDownload={() => setShowDownloadModal(true)}
+          isLicensed={trialInfo.isLicensed}
+          trialInfo={trialInfo}
+          onOpenTrialModal={() => setShowTrialModal(true)}
         />
         {/* Business Selector Modal */}
         <BusinessSelectorHub isOpen={showBusinessSelector} onClose={() => setShowBusinessSelector(false)} />
         {/* Download Offline App Modal */}
-        <DownloadDesktopModal isOpen={showDownloadModal} onClose={() => setShowDownloadModal(false)} />
+        <DownloadDesktopModal
+          isOpen={showDownloadModal}
+          onClose={() => setShowDownloadModal(false)}
+          isLicensed={trialInfo.isLicensed}
+          currentUser={currentUser}
+          onOpenTrialModal={() => setShowTrialModal(true)}
+        />
         {/* Trial Upgrade Modal */}
         <TrialModal
           isOpen={showTrialModal}
@@ -739,6 +836,135 @@ export default function Home() {
     );
   }
 
+  // Fetch live notifications (Pending online orders & in-transit market requisitions)
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    let cancelled = false;
+    const fetchNotifications = async () => {
+      try {
+        const [ordersRes, reqsRes] = await Promise.all([
+          apiClient.get('/orders?status=PENDING').catch(() => []),
+          apiClient.get('/inventory/market-requisitions').catch(() => []),
+        ]);
+        if (cancelled) return;
+        const list = [];
+        if (Array.isArray(ordersRes)) {
+          ordersRes.forEach((o) => {
+            list.push({
+              id: `ord-${o.id}`,
+              type: 'order',
+              title: `New Online Order #${o.orderNo || o.id?.slice(0, 6)}`,
+              subtitle: `${o.customerName || 'Customer'} • Rs. ${Number(o.totalAmount || 0).toLocaleString()}`,
+              raw: o,
+            });
+          });
+        }
+        if (Array.isArray(reqsRes)) {
+          reqsRes
+            .filter((r) => r.status === 'IN_TRANSIT')
+            .forEach((r) => {
+              list.push({
+                id: `req-${r.id}`,
+                type: 'requisition',
+                title: `Market Purchase #${r.reqNo}`,
+                subtitle: `${r.purchaserName || 'Purchaser'} • Rs. ${Number(r.totalAmount || 0).toLocaleString()}`,
+                raw: r,
+              });
+            });
+        }
+        setNotifications(list);
+      } catch (e) {}
+    };
+    fetchNotifications();
+    const nInterval = setInterval(fetchNotifications, 8000);
+    window.addEventListener('new_booking_order', fetchNotifications);
+    window.addEventListener('refresh_pending_orders', fetchNotifications);
+    window.addEventListener('market_requisition_notification', fetchNotifications);
+    return () => {
+      cancelled = true;
+      clearInterval(nInterval);
+      window.removeEventListener('new_booking_order', fetchNotifications);
+      window.removeEventListener('refresh_pending_orders', fetchNotifications);
+      window.removeEventListener('market_requisition_notification', fetchNotifications);
+    };
+  }, [currentUser?.id]);
+
+  // Notification Bell Icon + Dropdown for Top Header
+  const renderNotificationBell = () => (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => setShowNotifDropdown((prev) => !prev)}
+        className={`relative p-2 rounded-xl border transition-colors cursor-pointer ${
+          isLight
+            ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
+            : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200'
+        }`}
+        title="Notifications"
+      >
+        <Bell className="w-4 h-4 text-cyan-500" />
+        {notifications.length > 0 && (
+          <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center shadow">
+            {notifications.length > 9 ? '9+' : notifications.length}
+          </span>
+        )}
+      </button>
+
+      {showNotifDropdown && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={() => setShowNotifDropdown(false)} />
+          <div
+            className={`absolute right-0 mt-2 w-80 rounded-2xl border shadow-2xl z-50 overflow-hidden ${
+              isLight ? 'bg-white border-slate-200 text-slate-900' : 'bg-[#0b1020] border-slate-700 text-white'
+            }`}
+          >
+            <div className={`px-4 py-2.5 border-b flex items-center justify-between ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-800 bg-slate-900/80'}`}>
+              <span className="font-bold text-xs uppercase tracking-wider">Notifications ({notifications.length})</span>
+              <button
+                type="button"
+                onClick={() => setShowNotifDropdown(false)}
+                className="text-slate-400 hover:text-rose-400 text-xs font-bold cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="max-h-72 overflow-y-auto divide-y divide-slate-800/30">
+              {notifications.length === 0 ? (
+                <div className="p-5 text-center text-xs text-slate-400">
+                  No new notifications right now.
+                </div>
+              ) : (
+                notifications.map((n) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => {
+                      setShowNotifDropdown(false);
+                      if (n.type === 'order') {
+                        handleOpenOrdersInPOS(n.raw);
+                      } else {
+                        window.dispatchEvent(new CustomEvent('load_market_requisition_to_purchase', { detail: n.raw }));
+                      }
+                    }}
+                    className={`w-full text-left px-4 py-3 flex items-start gap-2.5 transition-colors cursor-pointer ${
+                      isLight ? 'hover:bg-slate-50' : 'hover:bg-slate-800/60'
+                    }`}
+                  >
+                    <span className="text-base shrink-0">{n.type === 'order' ? '🛍️' : '🚚'}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-xs truncate">{n.title}</div>
+                      <div className="text-[11px] text-slate-400 truncate">{n.subtitle}</div>
+                    </div>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+
   // 4a. Main Dashboard Header (Shown ONLY on Main Dashboard / 'menu')
   const renderMainDashboardHeader = () => (
     <div
@@ -749,6 +975,19 @@ export default function Home() {
       }`}
     >
       <div className="flex items-center gap-2.5">
+        <button
+          type="button"
+          onClick={() => setSidebarOpen((prev) => !prev)}
+          aria-label="Open Navigation Sidebar"
+          className={`p-2 rounded-xl border transition-colors cursor-pointer flex items-center justify-center ${
+            isLight
+              ? 'bg-slate-100 hover:bg-indigo-50 border-slate-300 text-slate-800 hover:text-indigo-700'
+              : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-cyan-300'
+          }`}
+          title="Open Navigation Sidebar"
+        >
+          <MoreVertical className="w-4 h-4" />
+        </button>
         <span className="text-base">{activeBusiness.emoji || '🏬'}</span>
         <span className={`font-bold tracking-tight text-sm ${isLight ? 'text-slate-900' : 'text-slate-100'}`}>
           {activeBusiness.name || 'Main Dashboard'}
@@ -775,21 +1014,23 @@ export default function Home() {
           <span className="hidden sm:inline">Website Portal</span>
         </button>
 
-        {/* Download Offline Desktop App Button */}
-        <button
-          type="button"
-          onClick={() => setShowDownloadModal(true)}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
-            isLight
-              ? 'bg-cyan-50 hover:bg-cyan-100 text-cyan-900 border-cyan-300'
-              : 'bg-cyan-950/60 hover:bg-cyan-900/60 text-cyan-300 border-cyan-800/80'
-          }`}
-          title="Download 100% Offline Desktop App"
-        >
-          <Laptop className="w-3.5 h-3.5 text-cyan-500" />
-          <span className="hidden sm:inline">Offline App</span>
-          <Download className="w-3 h-3 opacity-70" />
-        </button>
+        {/* Download Offline Desktop App Button - ONLY shown to Paid / Licensed users */}
+        {trialInfo.isLicensed && (
+          <button
+            type="button"
+            onClick={() => setShowDownloadModal(true)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+              isLight
+                ? 'bg-cyan-50 hover:bg-cyan-100 text-cyan-900 border-cyan-300'
+                : 'bg-cyan-950/60 hover:bg-cyan-900/60 text-cyan-300 border-cyan-800/80'
+            }`}
+            title="Download 100% Offline Desktop App"
+          >
+            <Laptop className="w-3.5 h-3.5 text-cyan-500" />
+            <span className="hidden sm:inline">Offline App</span>
+            <Download className="w-3 h-3 opacity-70" />
+          </button>
+        )}
 
         {/* 30-Day Free Trial Status Pill */}
         {currentUser && !trialInfo.isLicensed && (
@@ -820,6 +1061,8 @@ export default function Home() {
           <span>{activeBusiness.shortName || 'Multi-Business ERP'}</span>
           <span className="text-[10px] opacity-75 font-normal">(Switch)</span>
         </button>
+
+        {renderNotificationBell()}
 
         {currentUser && (
           <div className="flex items-center gap-2 text-xs">
@@ -869,6 +1112,19 @@ export default function Home() {
     >
       <div className="flex items-center gap-3">
         <button
+          type="button"
+          onClick={() => setSidebarOpen((prev) => !prev)}
+          aria-label="Open Navigation Sidebar"
+          className={`p-2 rounded-xl border transition-colors cursor-pointer flex items-center justify-center ${
+            isLight
+              ? 'bg-slate-100 hover:bg-indigo-50 border-slate-300 text-slate-800 hover:text-indigo-700'
+              : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-cyan-300'
+          }`}
+          title="Open Navigation Sidebar"
+        >
+          <MoreVertical className="w-4 h-4" />
+        </button>
+        <button
           onClick={() => setActiveWindow('menu')}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border cursor-pointer ${
             isLight
@@ -885,6 +1141,7 @@ export default function Home() {
       </div>
 
       <div className="flex items-center gap-3">
+        {renderNotificationBell()}
         {currentUser && (
           <div className="flex items-center gap-2 text-xs">
             <span className="font-bold text-indigo-600 dark:text-indigo-400">{currentUser.fullName}</span>
@@ -933,7 +1190,7 @@ export default function Home() {
         {/* Global Live Customer Order Alert Banner & Audio Chime */}
         <GlobalOrderNotifier onOpenOrdersInPOS={handleOpenOrdersInPOS} isLight={isLight} />
 
-        {/* Premium Floating Island Navigation Sidebar */}
+        {/* Navigation Sidebar Drawer (Opens on clicking three dots) */}
         <AppSidebar
           activeWindow={activeWindow}
           onSelectWindow={handleModuleSelect}
@@ -944,10 +1201,12 @@ export default function Home() {
           isLight={isLight}
           themeMode={themeMode}
           onToggleTheme={toggleTheme}
+          isOpen={sidebarOpen}
+          onClose={() => setSidebarOpen(false)}
         />
 
-        {/* Main Application Content Area with Floating Sidebar Offset */}
-        <div className="flex-1 flex flex-col min-w-0 pl-[90px] transition-all duration-300">
+        {/* Main Application Content Area */}
+        <div className="flex-1 flex flex-col min-w-0 pl-0 transition-all duration-300">
           {/* 1. WELCOME MENU DASHBOARD HUB */}
           {activeWindow === 'menu' && (
             <>
@@ -1213,6 +1472,9 @@ export default function Home() {
           <DownloadDesktopModal
             isOpen={showDownloadModal}
             onClose={() => setShowDownloadModal(false)}
+            isLicensed={trialInfo.isLicensed}
+            currentUser={currentUser}
+            onOpenTrialModal={() => setShowTrialModal(true)}
           />
 
           {/* 30-DAY FREE TRIAL UPGRADE MODAL */}

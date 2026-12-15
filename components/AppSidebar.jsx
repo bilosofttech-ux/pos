@@ -64,7 +64,9 @@ export default function AppSidebar({
   onOpenOrders,
   isLight,
   themeMode,
-  onToggleTheme
+  onToggleTheme,
+  isOpen = false,
+  onClose,
 }) {
   const [isHovered, setIsHovered] = useState(false);
   const [isPinned, setIsPinned] = useState(() => {
@@ -180,7 +182,7 @@ export default function AppSidebar({
     }, 120);
   };
 
-  const isExpanded = isPinned || isHovered;
+  const isExpanded = true;
 
   // Toggle group accordion
   const toggleGroup = (groupId) => {
@@ -190,9 +192,13 @@ export default function AppSidebar({
     }));
   };
 
-  // Check if current user has view permission for a specific module
-  const hasModuleAccess = (reqModule) => {
+  // Check if current user has view permission for a specific module & package tier
+  const hasModuleAccess = (reqModule, itemId = null) => {
     if (!currentUser) return true;
+    const pkgAllowed = currentUser.packagePolicy?.allowedWindows;
+    if (currentUser.isLicensed && Array.isArray(pkgAllowed) && itemId && !pkgAllowed.includes(itemId)) {
+      return false;
+    }
     const r = (currentUser.role || '').toLowerCase();
     if (r === 'admin' || r === 'superadmin') return true;
     if (!reqModule) return true;
@@ -406,7 +412,7 @@ export default function AppSidebar({
   const filteredGroups = useMemo(() => {
     return navigationGroups
       .map((grp) => {
-        const permittedItems = grp.items.filter((item) => hasModuleAccess(item.reqModule));
+        const permittedItems = grp.items.filter((item) => hasModuleAccess(item.reqModule, item.id));
         if (!searchQuery.trim()) {
           return {
             ...grp,
@@ -431,31 +437,32 @@ export default function AppSidebar({
   const handleItemClick = (item) => {
     if (item.isAction && item.action) {
       item.action();
+      if (onClose) onClose();
       return;
     }
     if (item.id === 'exit') {
       onLogout();
+      if (onClose) onClose();
       return;
     }
     onSelectWindow(item.id);
+    if (onClose) onClose();
   };
 
   return (
     <>
-      {/* Backdrop overlay when expanded and not pinned on small-to-medium screens */}
-      {isExpanded && !isPinned && (
+      {/* Sidebar only appears when opened via the top three-dots button */}
+      {isOpen && (
         <div
-          onClick={() => setIsHovered(false)}
-          className="fixed inset-0 bg-black/40 backdrop-blur-[2px] z-40 lg:hidden transition-opacity duration-300"
+          onClick={() => onClose && onClose()}
+          className="fixed inset-0 bg-black/45 backdrop-blur-[2px] z-[90] transition-opacity duration-300"
         />
       )}
 
       {/* Main Glassmorphic Sidebar Rail */}
       <aside
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
-        className={`fixed top-0 left-0 bottom-0 z-50 flex flex-col transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] select-none border-r ${
-          isExpanded ? 'w-72 shadow-2xl' : 'w-[68px]'
+        className={`fixed top-0 left-0 bottom-0 z-[100] flex flex-col w-72 shadow-2xl transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] select-none border-r ${
+          isOpen ? 'translate-x-0' : '-translate-x-full pointer-events-none'
         } ${
           isLight
             ? 'bg-white/95 border-slate-200/90 text-slate-800 shadow-slate-300/40 backdrop-blur-xl'
@@ -501,22 +508,20 @@ export default function AppSidebar({
             )}
           </div>
 
-          {/* Pin / Unpin Button (Visible when expanded) */}
+          {/* Close Drawer Button */}
           {isExpanded && (
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={togglePin}
-                className={`p-1.5 rounded-lg border transition-all cursor-pointer ${
-                  isPinned
-                    ? 'bg-cyan-500/20 text-cyan-400 border-cyan-500/40'
-                    : isLight
-                    ? 'hover:bg-slate-200 text-slate-400 hover:text-slate-700 border-transparent'
-                    : 'hover:bg-slate-800 text-slate-400 hover:text-slate-200 border-transparent'
+                onClick={() => onClose && onClose()}
+                className={`px-2 py-1 rounded-lg border text-xs font-bold transition-all cursor-pointer ${
+                  isLight
+                    ? 'hover:bg-slate-200 text-slate-600 border-slate-300'
+                    : 'hover:bg-slate-800 text-slate-300 border-slate-700'
                 }`}
-                title={isPinned ? 'Unpin Sidebar (Auto-collapse on hover)' : 'Pin Sidebar (Keep always open)'}
+                title="Close Sidebar"
               >
-                {isPinned ? <Pin className="w-3.5 h-3.5" /> : <PinOff className="w-3.5 h-3.5" />}
+                ✕
               </button>
             </div>
           )}
@@ -758,7 +763,7 @@ export default function AppSidebar({
                       {currentUser.fullName}
                     </span>
                     <span className="text-[9px] font-mono text-slate-400 truncate">
-                      {currentUser.role}
+                      {currentUser.role}{currentUser.isLicensed && currentUser.packagePolicy?.name ? ` • ${currentUser.packagePolicy.code}` : ''}
                     </span>
                   </div>
                 )}

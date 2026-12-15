@@ -393,6 +393,7 @@ export default function POSInvoicingSystem({ onNavigateMenu, currentUser, onNavi
   const [checkoutCashPortion, setCheckoutCashPortion] = useState('');
   const [checkoutBankPortion, setCheckoutBankPortion] = useState('');
   const [checkoutBankRef, setCheckoutBankRef] = useState('');
+  const [linkedBanks, setLinkedBanks] = useState([]);
 
   // Interactive Edit Invoice Settlement Confirmation Modal State (F4 / F5 / Save flow)
   const [editSettlementModal, setEditSettlementModal] = useState({
@@ -506,7 +507,7 @@ export default function POSInvoicingSystem({ onNavigateMenu, currentUser, onNavi
         const prodObj = it.product || (productsList.find((p) => String(p.id) === String(it.productId) || String(p.productCode) === String(it.code || it.productCode)) || null);
         const prodName = prodObj ? prodObj.name : (it.name || it.itemName || it.productName || 'Item');
         const prodCode = prodObj ? String(prodObj.productCode) : (it.code || it.productCode || String(idx + 1));
-        const batchNo = prodObj ? (prodObj.batchNo || 'B-101') : (it.batch || 'B-101');
+        const batchNo = it.batchNo || it.batch || (prodObj ? (prodObj.batchNo || 'B-101') : 'B-101');
         const stpVal = parseFloat(it.stp !== undefined ? it.stp : (it.price || it.unitPrice || prodObj?.retailPrice || prodObj?.tradePrice || 0));
         const qtyVal = parseInt(it.qty !== undefined ? it.qty : (it.quantity || 1), 10);
         const bonVal = parseInt(it.bon !== undefined ? it.bon : (it.bonus || 0), 10);
@@ -521,6 +522,7 @@ export default function POSInvoicingSystem({ onNavigateMenu, currentUser, onNavi
         return {
           id: `line_${Date.now()}_${idx}`,
           productId: it.productId || (prodObj ? prodObj.id : idx + 1),
+          batchId: it.batchId || null,
           code: prodCode,
           name: prodName,
           batch: batchNo,
@@ -609,7 +611,10 @@ export default function POSInvoicingSystem({ onNavigateMenu, currentUser, onNavi
   // Live Day Profit Analytics State
   const [dayProfitData, setDayProfitData] = useState({ dayProfit: 0, daySales: 0, dayCost: 0, todayInvoicesCount: 0 });
 
+  const isBasicPackage = Boolean(currentUser?.isLicensed && currentUser?.packagePolicy?.code === 'BASIC');
+
   const loadDayProfit = async () => {
+    if (isBasicPackage) return;
     try {
       const data = await apiClient.get(`/invoices/profit-summary?date=${invoiceDate}`);
       if (data) {
@@ -702,10 +707,17 @@ export default function POSInvoicingSystem({ onNavigateMenu, currentUser, onNavi
     const list = Array.isArray(customersListRef.current) && customersListRef.current.length > 0
       ? customersListRef.current
       : (Array.isArray(customersList) && customersList.length > 0 ? customersList : DEFAULT_CUSTOMERS);
+    const cleanName = String(nameVal || '').toLowerCase().trim();
+    const cleanCode = String(codeVal || '').trim();
+    // If customerName is a specific non-Counter name while code is still '1', match by name first
+    if (cleanName && cleanName !== 'counter sale' && cleanCode === '1') {
+      const byName = list.find((c) => c.name && c.name.toLowerCase().trim() === cleanName);
+      if (byName) return byName;
+    }
     const found = list.find(
       (c) =>
-        (codeVal !== undefined && codeVal !== null && String(c.accountNo || c.id).trim() === String(codeVal).trim()) ||
-        (c.name && nameVal && c.name.toLowerCase().trim() === String(nameVal).toLowerCase().trim())
+        (codeVal !== undefined && codeVal !== null && String(c.accountNo || c.id).trim() === cleanCode) ||
+        (c.name && cleanName && c.name.toLowerCase().trim() === cleanName)
     );
     return found || null;
   };
@@ -742,8 +754,7 @@ export default function POSInvoicingSystem({ onNavigateMenu, currentUser, onNavi
         (p) =>
           (item.productId && String(p.id).trim() === String(item.productId).trim()) ||
           (itemCode && String(p.productCode).toLowerCase().trim() === itemCode) ||
-          (itemName && p.name && p.name.toLowerCase().trim() === itemName) ||
-          (itemName && p.name && (p.name.toLowerCase().trim().includes(itemName) || itemName.includes(p.name.toLowerCase().trim())))
+          (itemName && p.name && p.name.toLowerCase().trim() === itemName)
       );
 
       if (!prod) return item;
@@ -978,13 +989,17 @@ export default function POSInvoicingSystem({ onNavigateMenu, currentUser, onNavi
   // 1. Initial Data Fetching from Database
   const fetchLiveData = async (cfg = bizConfig) => {
     try {
-      const [prodsData, custsData, invsData, companyData, agingData] = await Promise.all([
+      const [prodsData, custsData, invsData, companyData, agingData, banksData] = await Promise.all([
         apiClient.get('/products'),
         apiClient.get('/customers'),
         apiClient.get('/invoices'),
         apiClient.get('/company').catch(() => null),
         apiClient.get('/accounts/customer-aging').catch(() => null),
+        apiClient.get('/accounts/banks').catch(() => []),
       ]);
+      if (Array.isArray(banksData)) {
+        setLinkedBanks(banksData);
+      }
 
       if (companyData && companyData.name) {
         setCompanyProfile(companyData);
@@ -1271,9 +1286,17 @@ export default function POSInvoicingSystem({ onNavigateMenu, currentUser, onNavi
   // 3. Product Code Lookup & Auto-fill
   const handleProductCodeChange = (codeVal) => {
     setEntryProductCode(codeVal);
-    if (!codeVal.trim()) return;
+    if (!codeVal.trim()) {
+      setSelectedProduct(null);
+      setEntryBatchId(null);
+      return;
+    }
 
     const q = codeVal.trim().toLowerCase();
+    if (selectedProduct && String(selectedProduct.productCode || '').toLowerCase() !== q && String(selectedProduct.barcode || '').toLowerCase() !== q) {
+      setSelectedProduct(null);
+      setEntryBatchId(null);
+    }
     const listToSearch = Array.isArray(productsList) && productsList.length > 0 ? productsList : DEFAULT_SAMPLE_PRODUCTS;
 
     const found = listToSearch.find((p) => {
@@ -1284,13 +1307,25 @@ export default function POSInvoicingSystem({ onNavigateMenu, currentUser, onNavi
     });
 
     if (found) {
-      selectProductItem(found);
+      const isBarcodeExact = found.barcode && String(found.barcode).toLowerCase() === q;
+      const hasLongerPrefixMatch = !isBarcodeExact && listToSearch.some((p) => {
+        if (!p || p.id === found.id) return false;
+        const codeStr = p.productCode !== undefined && p.productCode !== null ? String(p.productCode).toLowerCase() : '';
+        return codeStr.startsWith(q) && codeStr.length > q.length;
+      });
+      if (!hasLongerPrefixMatch) {
+        selectProductItem(found);
+      }
     }
   };
 
   // 4. Product Lookup by Item Name Search
   const handleItemNameSearchChange = (query) => {
     setEntryName(query);
+    if (selectedProduct && query.trim().toLowerCase() !== (selectedProduct.name || '').toLowerCase().trim()) {
+      setSelectedProduct(null);
+      setEntryBatchId(null);
+    }
     if (!query.trim()) {
       setProductSearchResults([]);
       setShowProductDropdown(false);
@@ -1363,10 +1398,18 @@ export default function POSInvoicingSystem({ onNavigateMenu, currentUser, onNavi
   const applySelectedBatch = (b, p = batchModalProduct || selectedProduct) => {
     if (!p) return;
     const activeCust = getActiveCustomerObj();
-    const resolvedPrice = getItemPriceForCustomer(p, activeCust);
+    const effectiveProduct = b
+      ? {
+          ...p,
+          tradePrice: Number(b.tradePrice) > 0 ? Number(b.tradePrice) : p.tradePrice,
+          retailPrice: Number(b.retailPrice) > 0 ? Number(b.retailPrice) : p.retailPrice,
+          costPrice: Number(b.costPrice) > 0 ? Number(b.costPrice) : p.costPrice,
+        }
+      : p;
+    const resolvedPrice = getItemPriceForCustomer(effectiveProduct, activeCust);
     const custTypeLabel = (activeCust?.customerType || 'Retailer').toLowerCase() === 'retailer' ? 'Retail Price' : 'Wholesale TP';
 
-    setSelectedProduct(p);
+    setSelectedProduct(effectiveProduct);
     setEntryProductCode(String(p.productCode || ''));
     setEntryName(p.name || '');
     setEntryBatch(b ? (b.batchNo || 'B-101') : (p.batchNo || 'B-101'));
@@ -1631,16 +1674,25 @@ export default function POSInvoicingSystem({ onNavigateMenu, currentUser, onNavi
     }
 
     const activeCatalog = Array.isArray(productsList) && productsList.length > 0 ? productsList : DEFAULT_SAMPLE_PRODUCTS;
-    const isRegistered = selectedProduct || activeCatalog.some(
-      (p) => p.name.toLowerCase() === entryName.trim().toLowerCase() || (p.productCode && String(p.productCode) === entryProductCode.trim())
-    );
+    const cleanEntryName = entryName.trim().toLowerCase();
+    const cleanEntryCode = entryProductCode.trim().toLowerCase();
+    const matchedProd =
+      (selectedProduct &&
+        ((selectedProduct.name || '').toLowerCase().trim() === cleanEntryName ||
+          String(selectedProduct.productCode || '').toLowerCase().trim() === cleanEntryCode)
+        ? selectedProduct
+        : null) ||
+      activeCatalog.find((p) => p.name && p.name.toLowerCase().trim() === cleanEntryName) ||
+      activeCatalog.find((p) => cleanEntryCode && p.productCode && String(p.productCode).toLowerCase().trim() === cleanEntryCode);
 
-    if (!isRegistered) {
+    if (!matchedProd) {
       triggerProductCatalogAdd(entryName.trim(), entryProductCode.trim());
       return;
     }
 
-    const tpVal = parseFloat(entryTpAmount || 0);
+    const activeCust = getActiveCustomerObj();
+    const parsedInputTp = parseFloat(entryTpAmount || 0);
+    const tpVal = parsedInputTp > 0 ? parsedInputTp : getItemPriceForCustomer(matchedProd, activeCust);
     const qtyVal = parseInt(entryQty || 1, 10);
     const bonVal = parseInt(entryBonus || 0, 10);
     const discVal = parseFloat(entryDiscPercent || 0);
@@ -1651,14 +1703,22 @@ export default function POSInvoicingSystem({ onNavigateMenu, currentUser, onNavi
     const staxAmt = (gross - discAmt) * (staxVal / 100);
     const netAmount = (gross - discAmt + staxAmt).toFixed(2);
 
+    const unitCost = Number(
+      matchedProd.costPrice !== undefined && matchedProd.costPrice !== null && !isNaN(Number(matchedProd.costPrice))
+        ? matchedProd.costPrice
+        : (matchedProd.purchasePrice ?? matchedProd.tradePrice ?? 0)
+    );
+
     const newItemObj = {
       id: selectedItemIndex >= 0 ? lineItems[selectedItemIndex].id : Date.now(),
-      productId: selectedProduct ? selectedProduct.id : null,
-      batchId: entryBatchId || (selectedProduct?.batches?.find((b) => b.batchNo === entryBatch)?.id) || null,
-      code: entryProductCode || String(lineItems.length + 1),
-      name: entryName,
-      batch: entryBatch || 'B-101',
-      expiryDate: entryExpiryDate || (selectedProduct?.batches?.find((b) => b.batchNo === entryBatch)?.expiryDateFormatted) || '',
+      productId: matchedProd.id || (selectedItemIndex >= 0 ? lineItems[selectedItemIndex].productId : null),
+      batchId: entryBatchId || (matchedProd.batches?.find((b) => b.batchNo === entryBatch)?.id) || null,
+      code: matchedProd.productCode ? String(matchedProd.productCode) : (entryProductCode || String(lineItems.length + 1)),
+      name: matchedProd.name || entryName.trim(),
+      batch: entryBatch || matchedProd.batchNo || 'B-101',
+      expiryDate: entryExpiryDate || (matchedProd.batches?.find((b) => b.batchNo === entryBatch)?.expiryDateFormatted) || '',
+      costPrice: unitCost,
+      retailPrice: Number(matchedProd.retailPrice || matchedProd.mrp || tpVal),
       stp: tpVal.toFixed(2),
       qty: qtyVal,
       bon: bonVal,
@@ -1671,6 +1731,7 @@ export default function POSInvoicingSystem({ onNavigateMenu, currentUser, onNavi
     if (selectedItemIndex === -1) {
       const existingIndex = lineItems.findIndex(
         (item) =>
+          (item.productId && newItemObj.productId && String(item.productId) === String(newItemObj.productId)) ||
           (item.code && newItemObj.code && String(item.code).trim().toLowerCase() === String(newItemObj.code).trim().toLowerCase()) ||
           (item.name && newItemObj.name && item.name.toLowerCase().trim() === newItemObj.name.toLowerCase().trim())
       );
@@ -1688,18 +1749,6 @@ export default function POSInvoicingSystem({ onNavigateMenu, currentUser, onNavi
     }
 
     // Calculate Loss Check:
-    // Find the product's actual purchase cost / Trade Price (TP) from catalog/selectedProduct
-    const matchedProd = selectedProduct || productsList.find(
-      (p) => String(p.productCode) === String(entryProductCode) || (p.name && p.name.toLowerCase() === entryName.toLowerCase())
-    );
-
-    const unitCost = matchedProd
-      ? Number(
-        matchedProd.costPrice !== undefined && matchedProd.costPrice !== null && !isNaN(Number(matchedProd.costPrice))
-          ? matchedProd.costPrice
-          : (matchedProd.purchasePrice ?? matchedProd.tradePrice ?? 0)
-      )
-      : 0;
     const totalUnitsSold = qtyVal + bonVal;
     const totalCostOfSale = unitCost * totalUnitsSold;
     const totalRevenueFromSale = parseFloat(netAmount);
@@ -2837,7 +2886,7 @@ ${parseFloat(due) > 0 ? `⚠️ *Balance Due:* Rs. ${due}\n` : `✅ *Status:* Pa
                 const val = customerCode.trim();
                 const activeList = customersList.length > 0 ? customersList : DEFAULT_CUSTOMERS;
                 const exact = activeList.find((c) => String(c.accountNo) === val || String(c.id) === val);
-                if (exact) {
+                if (exact && (String(exact.accountNo) !== String(customerAccNo) || exact.name !== customerName)) {
                   selectCustomerAccount(exact);
                 }
               }}
@@ -2866,7 +2915,7 @@ ${parseFloat(due) > 0 ? `⚠️ *Balance Due:* Rs. ${due}\n` : `✅ *Status:* Pa
                 if (!nameVal || nameVal === 'counter sale') return;
                 const activeList = customersList.length > 0 ? customersList : DEFAULT_CUSTOMERS;
                 const exact = activeList.find((c) => Number(c.accountNo) !== 1 && c.name && c.name.toLowerCase().trim() === nameVal && c.name.toLowerCase().trim() !== 'counter sale');
-                if (exact) {
+                if (exact && (String(exact.accountNo) !== String(customerCode) || exact.name !== customerName)) {
                   selectCustomerAccount(exact);
                 }
               }}
@@ -3614,13 +3663,13 @@ ${parseFloat(due) > 0 ? `⚠️ *Balance Due:* Rs. ${due}\n` : `✅ *Status:* Pa
                       {/* Right Column: Values */}
                       <div className="px-1.5 py-0.5 flex-1 flex flex-col justify-between text-right font-black text-[10px] font-mono">
                         <div className={`${currentLiveItemProfit < 0 ? 'text-rose-400' : 'text-emerald-300'} leading-tight`}>
-                          {showSecretPrices ? currentLiveItemProfit.toFixed(2) : '***'}
+                          {showSecretPrices && !isBasicPackage ? currentLiveItemProfit.toFixed(2) : '***'}
                         </div>
                         <div className={`${currentInvoiceProfit < 0 ? 'text-rose-400' : 'text-emerald-300'} leading-tight`}>
-                          {showSecretPrices ? currentInvoiceProfit.toFixed(2) : '***'}
+                          {showSecretPrices && !isBasicPackage ? currentInvoiceProfit.toFixed(2) : '***'}
                         </div>
                         <div className="text-yellow-300 leading-tight font-extrabold">
-                          {showSecretPrices ? totalDayProfit.toFixed(2) : '***'}
+                          {showSecretPrices && !isBasicPackage ? totalDayProfit.toFixed(2) : '***'}
                         </div>
                       </div>
                     </div>
@@ -4252,7 +4301,26 @@ ${parseFloat(due) > 0 ? `⚠️ *Balance Due:* Rs. ${due}\n` : `✅ *Status:* Pa
                     </div>
 
                     {checkoutMethod === 'BankTransfer' && (
-                      <div className="space-y-1">
+                      <div className="space-y-1.5">
+                        {linkedBanks.length > 0 && (
+                          <div className="space-y-1">
+                            <label className={`block font-bold text-[10px] ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                              Select Linked Bank / Wallet Account:
+                            </label>
+                            <select
+                              value={checkoutBankRef}
+                              onChange={(e) => setCheckoutBankRef(e.target.value)}
+                              className={`w-full px-3 py-1.5 rounded-xl border text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 ${isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-700 text-slate-200'}`}
+                            >
+                              <option value="">-- Choose Linked Bank or Type Reference Below --</option>
+                              {linkedBanks.map((b) => (
+                                <option key={b.id} value={`${b.bankName} (${b.accountNumber})`}>
+                                  {b.bankName} - {b.accountTitle} ({b.accountNumber})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
                         <label className={`block font-bold text-[10px] ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
                           Bank Reference / Card # / IBFT ID (Optional):
                         </label>

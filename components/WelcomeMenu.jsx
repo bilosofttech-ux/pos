@@ -448,8 +448,8 @@ export default function WelcomeMenu({
                 <span>Live Cloud Workspace (MariaDB & MySQL)</span>
               </span>
 
-              {/* 30-Day Trial Status Badge */}
-              {trialInfo && !trialInfo.isLicensed && (
+              {/* 30-Day Trial or Active Annual Package Status Badge */}
+              {trialInfo && !trialInfo.isLicensed ? (
                 <button
                   type="button"
                   onClick={onOpenTrialModal}
@@ -458,7 +458,16 @@ export default function WelcomeMenu({
                   <Clock className="w-3.5 h-3.5 text-amber-400" />
                   <span>Trial: {trialInfo.daysRemaining} days remaining</span>
                 </button>
-              )}
+              ) : currentUser?.packagePolicy ? (
+                <button
+                  type="button"
+                  onClick={onOpenTrialModal}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/40 text-indigo-300 text-xs font-bold hover:bg-indigo-500/25 transition-all cursor-pointer"
+                >
+                  <Shield className="w-3.5 h-3.5 text-indigo-400" />
+                  <span>{currentUser.packagePolicy.name} (Rs. {currentUser.packagePolicy.priceAnnual?.toLocaleString()}/yr)</span>
+                </button>
+              ) : null}
             </div>
 
             <h1 className={`text-2xl sm:text-3xl font-black tracking-tight ${light ? "text-slate-900" : "text-white"}`}>
@@ -571,19 +580,21 @@ export default function WelcomeMenu({
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           {primaryActions.map((card) => {
             const IconComponent = card.icon;
+            const pkgAllowed = currentUser?.packagePolicy?.allowedWindows;
+            const isPkgLocked = Boolean(trialInfo?.isLicensed && Array.isArray(pkgAllowed) && !pkgAllowed.includes(card.id));
             return (
               <div
                 key={card.id}
                 onClick={() => onSelectModule(card.id)}
-                className={`group p-5 rounded-3xl transition-all duration-300 flex flex-col justify-between cursor-pointer space-y-4 relative overflow-hidden border ${light ? "bg-white border-slate-200/90 hover:border-indigo-300 shadow-sm hover:shadow-xl" : "bg-slate-900/90 border-slate-800 hover:border-slate-700 hover:shadow-2xl"}`}
+                className={`group p-5 rounded-3xl transition-all duration-300 flex flex-col justify-between cursor-pointer space-y-4 relative overflow-hidden border ${isPkgLocked ? 'opacity-75' : ''} ${light ? "bg-white border-slate-200/90 hover:border-indigo-300 shadow-sm hover:shadow-xl" : "bg-slate-900/90 border-slate-800 hover:border-slate-700 hover:shadow-2xl"}`}
               >
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${light ? "bg-slate-100 border-slate-200 text-slate-700" : "bg-slate-800 border-slate-700 text-slate-300"}`}>
                       Key {card.shortcut}
                     </span>
-                    <span className="px-2 py-0.5 rounded-full bg-indigo-500/10 text-[10px] font-bold text-cyan-300">
-                      {card.badge}
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${isPkgLocked ? 'bg-amber-500/20 text-amber-300' : 'bg-indigo-500/10 text-cyan-300'}`}>
+                      {isPkgLocked ? '🔒 Upgrade' : card.badge}
                     </span>
                   </div>
 
@@ -657,12 +668,14 @@ export default function WelcomeMenu({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {cat.modules.map((mod) => {
                   const ModIcon = mod.icon;
+                  const pkgAllowed = currentUser?.packagePolicy?.allowedWindows;
+                  const isPkgLocked = Boolean(trialInfo?.isLicensed && Array.isArray(pkgAllowed) && !pkgAllowed.includes(mod.id));
                   return (
                     <button
                       key={mod.id}
                       type="button"
                       onClick={() => onSelectModule(mod.id)}
-                      className={`group p-4 rounded-2xl text-left transition-all flex items-start gap-3.5 cursor-pointer border shadow-sm ${light ? "bg-white hover:bg-slate-50/90 border-slate-200/90 hover:border-indigo-300 hover:shadow-md" : "bg-slate-900/60 hover:bg-slate-800/80 border-slate-800 hover:border-slate-700"}`}
+                      className={`group p-4 rounded-2xl text-left transition-all flex items-start gap-3.5 cursor-pointer border shadow-sm ${isPkgLocked ? 'opacity-70' : ''} ${light ? "bg-white hover:bg-slate-50/90 border-slate-200/90 hover:border-indigo-300 hover:shadow-md" : "bg-slate-900/60 hover:bg-slate-800/80 border-slate-800 hover:border-slate-700"}`}
                     >
                       <div className={`p-2.5 rounded-xl ${mod.bg} ${mod.color} shrink-0 mt-0.5 group-hover:scale-105 transition-transform`}>
                         <ModIcon className="w-5 h-5" />
@@ -673,7 +686,11 @@ export default function WelcomeMenu({
                           <span className={`font-bold text-xs sm:text-sm truncate transition-colors ${light ? "text-slate-800 group-hover:text-indigo-600" : "text-white group-hover:text-cyan-300"}`}>
                             {mod.title}
                           </span>
-                          {mod.keyHint && (
+                          {isPkgLocked ? (
+                            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold shrink-0 bg-amber-500/20 text-amber-400 border border-amber-500/30">
+                              🔒 Upgrade
+                            </span>
+                          ) : mod.keyHint && (
                             <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${light ? "bg-slate-100 text-slate-600 border border-slate-200" : "bg-slate-800 text-slate-400"}`}>
                               {mod.keyHint}
                             </span>

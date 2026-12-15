@@ -30,11 +30,19 @@ export default function TrialModal({
   isForcedLock = false,
 }) {
   const [licenseKey, setLicenseKey] = useState('');
+  const [selectedPlan, setSelectedPlan] = useState('GROWTH');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
   if (!isOpen) return null;
+
+  const plansMap = {
+    BASIC: { name: 'Starter POS (Invoices & Purchases - 1 User)', price: 'Rs. 2,500 / annually' },
+    GROWTH: { name: 'Business ERP (Invoices, Purchases, Inventory & Profit Report - 1 User)', price: 'Rs. 4,000 / annually' },
+    FULL: { name: 'Full Access Package (All Modules & Multi-User)', price: 'Rs. 8,000 / annually' },
+  };
+  const chosenPlan = plansMap[selectedPlan] || plansMap.GROWTH;
 
   const handleActivate = async (e) => {
     e.preventDefault();
@@ -74,7 +82,7 @@ export default function TrialModal({
   };
 
   const salesWhatsAppUrl = `https://wa.me/923000000000?text=${encodeURIComponent(
-    `Hello! I want to purchase an official license key for CloudPOS & ERP for my account: ${currentUser?.email || currentUser?.username} (${currentUser?.fullName}).`
+    `Hello! I want to purchase an official annual license key for CloudPOS & ERP.\nSelected Package: ${chosenPlan.name} (${chosenPlan.price})\nAccount: ${currentUser?.email || currentUser?.username} (${currentUser?.fullName}).`
   )}`;
 
   return (
@@ -113,50 +121,83 @@ export default function TrialModal({
               </span>
             ) : (
               <span>
-                You currently have <span className="text-cyan-400 font-bold">{trialInfo?.daysRemaining || 30} days remaining</span> in your free trial. Upgrade now for uninterrupted lifetime operations.
+                You currently have <span className="text-cyan-400 font-bold">{trialInfo?.daysRemaining ?? 30} days remaining</span> in your 30-day free trial. Purchase a license to unlock lifetime access and download the 100% offline desktop software.
               </span>
             )}
           </p>
         </div>
 
-        {/* Pricing Plans Grid */}
+        {/* Pricing Plans Grid (Click to select package) */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {/* Plan 1 */}
-          <div className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 space-y-2.5">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Standard POS</div>
-            <div className="text-lg font-extrabold text-white">Rs. 15,000 <span className="text-[10px] text-slate-400 font-normal">/ lifetime</span></div>
+          {/* Plan 1: Invoices & Purchases (Single User - Rs. 2,500/year) */}
+          <button
+            type="button"
+            onClick={() => setSelectedPlan('BASIC')}
+            className={`text-left p-4 rounded-2xl border space-y-2.5 transition-all cursor-pointer ${
+              selectedPlan === 'BASIC'
+                ? 'bg-cyan-950/50 border-2 border-cyan-400 shadow-lg shadow-cyan-950/50'
+                : 'bg-slate-950/60 border-slate-800 hover:border-slate-600'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-cyan-400">Starter POS</div>
+              {selectedPlan === 'BASIC' && <span className="text-[9px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 font-bold">Selected</span>}
+            </div>
+            <div className="text-lg font-extrabold text-white">Rs. 2,500 <span className="text-[10px] text-slate-400 font-normal">/ annually</span></div>
             <ul className="text-[11px] text-slate-300 space-y-1">
-              <li className="flex items-center gap-1.5">✓ Thermal 80mm Receipts</li>
-              <li className="flex items-center gap-1.5">✓ Barcode Scanning</li>
-              <li className="flex items-center gap-1.5">✓ 100% Offline Mode</li>
+              <li className="flex items-center gap-1.5">✓ Making Invoices &amp; POS</li>
+              <li className="flex items-center gap-1.5">✓ Purchases &amp; Suppliers</li>
+              <li className="flex items-center gap-1.5">✓ Single User Only (1 User)</li>
             </ul>
-          </div>
+          </button>
 
-          {/* Plan 2 - Recommended */}
-          <div className="p-4 rounded-2xl bg-gradient-to-b from-indigo-950/40 to-slate-900 border-2 border-indigo-500 shadow-lg shadow-indigo-950/50 space-y-2.5 relative">
-            <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-indigo-600 text-[9px] font-bold uppercase tracking-wider text-white">
+          {/* Plan 2: Invoices, Purchases, Inventory & Profit Report (Single User - Rs. 4,000/year) */}
+          <button
+            type="button"
+            onClick={() => setSelectedPlan('GROWTH')}
+            className={`text-left p-4 rounded-2xl bg-gradient-to-b from-indigo-950/40 to-slate-900 space-y-2.5 relative transition-all cursor-pointer ${
+              selectedPlan === 'GROWTH'
+                ? 'border-2 border-indigo-400 shadow-lg shadow-indigo-950/60'
+                : 'border border-slate-800 hover:border-indigo-500/60'
+            }`}
+          >
+            <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-indigo-600 text-[9px] font-bold uppercase tracking-wider text-white whitespace-nowrap">
               Most Popular
             </span>
-            <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-400">Professional ERP</div>
-            <div className="text-lg font-extrabold text-white">Rs. 35,000 <span className="text-[10px] text-slate-400 font-normal">/ lifetime</span></div>
+            <div className="flex items-center justify-between">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-400">Business ERP</div>
+              {selectedPlan === 'GROWTH' && <span className="text-[9px] px-1.5 py-0.5 rounded bg-indigo-500/30 text-indigo-200 font-bold">Selected</span>}
+            </div>
+            <div className="text-lg font-extrabold text-white">Rs. 4,000 <span className="text-[10px] text-slate-400 font-normal">/ annually</span></div>
             <ul className="text-[11px] text-slate-200 space-y-1">
-              <li className="flex items-center gap-1.5">✓ Multi-Batch & Expiry</li>
-              <li className="flex items-center gap-1.5">✓ Double-Entry Ledgers</li>
-              <li className="flex items-center gap-1.5">✓ Customer WhatsApp Portal</li>
-              <li className="flex items-center gap-1.5">✓ Cloud Database Sync</li>
+              <li className="flex items-center gap-1.5">✓ Invoices &amp; Purchases</li>
+              <li className="flex items-center gap-1.5">✓ Inventory &amp; Expiry Control</li>
+              <li className="flex items-center gap-1.5">✓ Profit &amp; Sales Reports</li>
+              <li className="flex items-center gap-1.5">✓ Single User Only (1 User)</li>
             </ul>
-          </div>
+          </button>
 
-          {/* Plan 3 */}
-          <div className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 space-y-2.5">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Enterprise Suite</div>
-            <div className="text-lg font-extrabold text-white">Rs. 65,000 <span className="text-[10px] text-slate-400 font-normal">/ lifetime</span></div>
+          {/* Plan 3: Full Access Package (Rs. 8,000/year) */}
+          <button
+            type="button"
+            onClick={() => setSelectedPlan('FULL')}
+            className={`text-left p-4 rounded-2xl border space-y-2.5 transition-all cursor-pointer ${
+              selectedPlan === 'FULL'
+                ? 'bg-purple-950/40 border-2 border-purple-400 shadow-lg shadow-purple-950/50'
+                : 'bg-slate-950/60 border-slate-800 hover:border-slate-600'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-purple-400">Full Access</div>
+              {selectedPlan === 'FULL' && <span className="text-[9px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-200 font-bold">Selected</span>}
+            </div>
+            <div className="text-lg font-extrabold text-white">Rs. 8,000 <span className="text-[10px] text-slate-400 font-normal">/ annually</span></div>
             <ul className="text-[11px] text-slate-300 space-y-1">
-              <li className="flex items-center gap-1.5">✓ Multi-Branch Routing</li>
-              <li className="flex items-center gap-1.5">✓ HR & Staff Payroll</li>
-              <li className="flex items-center gap-1.5">✓ Custom Invoice Formats</li>
+              <li className="flex items-center gap-1.5">✓ All POS, Inventory &amp; Reports</li>
+              <li className="flex items-center gap-1.5">✓ Accounts, Bank, HR &amp; Assets</li>
+              <li className="flex items-center gap-1.5">✓ Multi-User &amp; Offline App</li>
             </ul>
-          </div>
+          </button>
         </div>
 
         {/* License Key Activation Form */}
@@ -166,7 +207,7 @@ export default function TrialModal({
               <ShieldCheck className="w-4 h-4 text-emerald-400" />
               <span>Enter License Activation Key</span>
             </span>
-            <span className="text-[10px] text-slate-500 font-mono">Demo: POS-PRO-2026-LIFETIME</span>
+            <span className="text-[10px] text-slate-500 font-mono">Format: BILOPOS-XXXX-XXXX-XXXX</span>
           </div>
 
           {errorMsg && (
@@ -189,7 +230,7 @@ export default function TrialModal({
               required
               value={licenseKey}
               onChange={(e) => setLicenseKey(e.target.value)}
-              placeholder="e.g. POS-PRO-2026-LIFETIME"
+              placeholder="e.g. BILOPOS-LIFETIME-XXXX-XXXXXXXX"
               className="flex-1 px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono text-xs uppercase tracking-wider focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
             <button
@@ -218,7 +259,7 @@ export default function TrialModal({
             className="flex-1 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25"
           >
             <MessageCircle className="w-4 h-4" />
-            <span>Order License via WhatsApp (+92 300 0000000)</span>
+            <span>Order {selectedPlan === 'BASIC' ? 'Starter (Rs. 2,500/yr)' : selectedPlan === 'GROWTH' ? 'Business (Rs. 4,000/yr)' : 'Full Access (Rs. 8,000/yr)'} via WhatsApp</span>
           </a>
 
           {isForcedLock && (

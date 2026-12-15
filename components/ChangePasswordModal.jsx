@@ -26,8 +26,8 @@ export default function ChangePasswordModal({ isOpen, onClose, currentUser }) {
       return;
     }
 
-    if (newPassword.length < 4) {
-      setErrorMsg('New password must be at least 4 characters long.');
+    if (newPassword.length < 6) {
+      setErrorMsg('New password must be at least 6 characters long.');
       return;
     }
 

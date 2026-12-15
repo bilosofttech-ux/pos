@@ -103,6 +103,31 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
   const [loginIdentifier, setLoginIdentifier] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [loginRequiresOtp, setLoginRequiresOtp] = useState(false);
+  const [loginOtpEmail, setLoginOtpEmail] = useState('');
+  const [loginOtpCode, setLoginOtpCode] = useState('');
+  const [otpCooldown, setOtpCooldown] = useState(0);
+
+  // Persistent per-browser device identifier
+  const getDeviceId = () => {
+    if (typeof window === 'undefined') return 'web-ssr';
+    try {
+      let devId = window.localStorage.getItem('pos_device_id');
+      if (!devId) {
+        devId = 'dev_' + Math.random().toString(36).slice(2) + '_' + Date.now().toString(36);
+        window.localStorage.setItem('pos_device_id', devId);
+      }
+      return devId;
+    } catch (e) {
+      return 'web-browser';
+    }
+  };
+
+  useEffect(() => {
+    if (otpCooldown <= 0) return;
+    const t = setTimeout(() => setOtpCooldown((prev) => Math.max(0, prev - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [otpCooldown]);
 
   // Register States
   const [regFullName, setRegFullName] = useState('');
@@ -113,11 +138,12 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
   const [regBusinessName, setRegBusinessName] = useState('');
   const [regBusinessType, setRegBusinessType] = useState('Pharmacy');
   const [showRegPassword, setShowRegPassword] = useState(false);
+  const [regOtpSent, setRegOtpSent] = useState(false);
+  const [regOtpCode, setRegOtpCode] = useState('');
 
   // Forgot Password States
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotStep, setForgotStep] = useState(1); // 1: Enter email, 2: Enter code & new password
-  const [generatedResetCode, setGeneratedResetCode] = useState('');
   const [inputResetCode, setInputResetCode] = useState('');
   const [newResetPassword, setNewResetPassword] = useState('');
   const [confirmResetPassword, setConfirmResetPassword] = useState('');
@@ -126,6 +152,8 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
   const [showGoogleModal, setShowGoogleModal] = useState(false);
   const [googleEmailInput, setGoogleEmailInput] = useState('');
   const [googleNameInput, setGoogleNameInput] = useState('');
+  const [googleRequiresOtp, setGoogleRequiresOtp] = useState(false);
+  const [googleOtpCode, setGoogleOtpCode] = useState('');
 
   // Quick Demo Accounts Toggle
   const [showDemoSection, setShowDemoSection] = useState(false);
@@ -134,6 +162,10 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
   // Auto-fill username when email typed in register
   const handleEmailChange = (val) => {
     setRegEmail(val);
+    if (regOtpSent) {
+      setRegOtpSent(false);
+      setRegOtpCode('');
+    }
     if (!regUsername || regUsername === regEmail.split('@')[0]) {
       setRegUsername(val.split('@')[0].toLowerCase().replace(/[^a-z0-9_]/g, ''));
     }
@@ -180,11 +212,15 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
     }
   };
 
-  // 1. Handle Login Submit
+  // 1. Handle Login Submit (with strict Gmail OTP verification for unverified accounts / new devices)
   const handleLoginSubmit = async (e) => {
     e.preventDefault();
     if (!loginIdentifier || !loginPassword) {
       setErrorMsg('Please enter both Email/Username and Password.');
+      return;
+    }
+    if (loginRequiresOtp && (!loginOtpCode || loginOtpCode.trim().length < 4)) {
+      setErrorMsg('Please enter the 6-digit Gmail verification OTP sent to your email.');
       return;
     }
 
@@ -197,9 +233,18 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
         username: loginIdentifier,
         email: loginIdentifier,
         password: loginPassword,
+        deviceId: getDeviceId(),
+        ...(loginRequiresOtp && loginOtpCode.trim() ? { otpCode: loginOtpCode.trim() } : {}),
       });
 
-      if (data && data.id) {
+      if (data && data.requiresVerification) {
+        setLoginRequiresOtp(true);
+        setLoginOtpEmail(data.email || loginIdentifier);
+        setOtpCooldown(25);
+        setSuccessMsg(data.message || `Verification OTP sent to ${data.email}. Check your Gmail inbox.`);
+      } else if (data && data.id) {
+        setLoginRequiresOtp(false);
+        setLoginOtpCode('');
         handleAuthSuccess(data);
       } else {
         setErrorMsg('Invalid response from authentication server.');
@@ -221,9 +266,33 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
     }
   };
 
-  // 2. Handle Register Submit
-  const handleRegisterSubmit = async (e) => {
-    e.preventDefault();
+  // Unified Resend OTP Handler
+  const handleResendOtp = async (emailTarget, purpose, fullNameTarget = '') => {
+    if (otpCooldown > 0) return;
+    setErrorMsg('');
+    setSuccessMsg('');
+    setLoading(true);
+    try {
+      const res = await apiClient.post('/users/resend-otp', {
+        email: emailTarget,
+        purpose,
+        fullName: fullNameTarget,
+      });
+      if (res && res.success) {
+        setOtpCooldown(25);
+        setSuccessMsg(res.message || `New verification OTP sent to ${res.email || emailTarget}.`);
+      } else {
+        setErrorMsg(res?.error || 'Failed to resend OTP.');
+      }
+    } catch (err) {
+      setErrorMsg(err.data?.error || err.message || 'Failed to resend OTP.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // 2. Handle Send Signup Gmail OTP
+  const handleSendSignupOtp = async () => {
     setErrorMsg('');
     setSuccessMsg('');
 
@@ -231,34 +300,64 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
       setErrorMsg('Full Name, Email, and Password are required.');
       return;
     }
-
     if (!regEmail.includes('@') || !regEmail.includes('.')) {
-      setErrorMsg('Please provide a valid email address.');
+      setErrorMsg('Please provide a valid Gmail / email address.');
       return;
     }
-
     if (regPassword.length < 6) {
       setErrorMsg('Password must be at least 6 characters long.');
       return;
     }
-
     if (!/[A-Z]/.test(regPassword)) {
       setErrorMsg('Password must contain at least one uppercase letter (A-Z).');
       return;
     }
-
     if (!/[0-9]/.test(regPassword)) {
       setErrorMsg('Password must contain at least one number (0-9).');
       return;
     }
-
     if (!/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?~`]/.test(regPassword)) {
       setErrorMsg('Password must contain at least one special symbol (!@#$%^&* etc.).');
       return;
     }
-
     if (regPassword !== regConfirmPassword) {
       setErrorMsg('Passwords do not match. Please re-enter.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await apiClient.post('/users/send-signup-otp', {
+        email: regEmail,
+        fullName: regFullName,
+      });
+      if (res && res.success) {
+        setRegOtpSent(true);
+        setOtpCooldown(25);
+        setSuccessMsg(res.message || `Verification OTP sent to ${regEmail}. Please check your Gmail inbox.`);
+      } else {
+        setErrorMsg(res?.error || 'Failed to send verification OTP.');
+      }
+    } catch (err) {
+      setErrorMsg(err.data?.error || err.message || 'Failed to send verification OTP.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // 2b. Handle Register Submit
+  const handleRegisterSubmit = async (e) => {
+    e.preventDefault();
+    if (!regOtpSent) {
+      await handleSendSignupOtp();
+      return;
+    }
+
+    setErrorMsg('');
+    setSuccessMsg('');
+
+    if (!regOtpCode || regOtpCode.trim().length < 4) {
+      setErrorMsg('Please enter the 6-digit verification OTP sent to your Gmail.');
       return;
     }
 
@@ -270,12 +369,14 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
         email: regEmail,
         username: regUsername,
         password: regPassword,
+        otpCode: regOtpCode.trim(),
+        deviceId: getDeviceId(),
         businessName: regBusinessName,
         businessType: regBusinessType,
       });
 
       if (data && data.id) {
-        setSuccessMsg('Account created successfully! Launching your workspace...');
+        setSuccessMsg('Gmail verified & account created! Launching your workspace...');
         handleAuthSuccess(data, 800);
       } else {
         setErrorMsg('Registration failed on server.');
@@ -288,23 +389,36 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
     }
   };
 
-  // 3. Handle Google Login / One-Tap
+  // 3. Handle Google Login / One-Tap (with Gmail OTP verification for new accounts)
   const handleGoogleAuth = async (email, name) => {
-    const targetEmail = email || googleEmailInput || 'user@gmail.com';
+    const targetEmail = (email || googleEmailInput || '').trim();
+    if (!targetEmail || !targetEmail.includes('@')) {
+      setErrorMsg('Please enter a valid Gmail address.');
+      return;
+    }
     const targetName = name || googleNameInput || targetEmail.split('@')[0];
 
     setLoading(true);
     setErrorMsg('');
+    setSuccessMsg('');
     try {
       const data = await apiClient.post('/users/google-login', {
         email: targetEmail,
         fullName: targetName,
         googleId: 'google_' + Math.random().toString(36).substring(2),
         avatarUrl: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(targetName)}`,
+        deviceId: getDeviceId(),
+        ...(googleRequiresOtp && googleOtpCode.trim() ? { otpCode: googleOtpCode.trim() } : {}),
       });
 
-      if (data && data.id) {
+      if (data && data.requiresVerification) {
+        setGoogleRequiresOtp(true);
+        setOtpCooldown(25);
+        setSuccessMsg(data.message || `Verification OTP sent to ${targetEmail}. Check your Gmail inbox.`);
+      } else if (data && data.id) {
         setShowGoogleModal(false);
+        setGoogleRequiresOtp(false);
+        setGoogleOtpCode('');
         handleAuthSuccess(data);
       } else {
         setErrorMsg('Google login failed.');
@@ -317,7 +431,7 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
     }
   };
 
-  // 4. Handle Forgot Password - Request OTP Code
+  // 4. Handle Forgot Password - Request OTP Code via Real-Time Email
   const handleRequestResetCode = async (e) => {
     e.preventDefault();
     if (!forgotEmail) {
@@ -332,10 +446,10 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
     try {
       const data = await apiClient.post('/users/forgot-password', { email: forgotEmail });
       if (data && data.success) {
-        setGeneratedResetCode(data.code);
-        setInputResetCode(data.code); // Pre-fill for instant frictionless convenience
+        setInputResetCode('');
         setForgotStep(2);
-        setSuccessMsg(`Verification code generated: ${data.code}. Set your new password below.`);
+        setOtpCooldown(25);
+        setSuccessMsg(data.message || `6-digit verification OTP sent to ${forgotEmail}. Please check your Gmail inbox.`);
       } else {
         setErrorMsg(data?.error || 'Account not found.');
       }
@@ -354,8 +468,12 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
       return;
     }
 
-    if (newResetPassword.length < 4) {
-      setErrorMsg('Password must be at least 4 characters.');
+    if (newResetPassword.length < 6) {
+      setErrorMsg('New password must be at least 6 characters.');
+      return;
+    }
+    if (!/[A-Z]/.test(newResetPassword) || !/[0-9]/.test(newResetPassword) || !/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?~`]/.test(newResetPassword)) {
+      setErrorMsg('New password must contain 1 uppercase letter, 1 number, and 1 special symbol.');
       return;
     }
 
@@ -373,21 +491,26 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
         email: forgotEmail,
         code: inputResetCode,
         newPassword: newResetPassword,
+        deviceId: getDeviceId(),
       });
 
       if (data && data.success) {
         setSuccessMsg('Password reset successfully! Logging you in...');
-        // Auto-login with new password
-        const loginData = await apiClient.post('/users/login', {
-          username: forgotEmail,
-          password: newResetPassword,
-        });
-        if (loginData && loginData.id) {
-          handleAuthSuccess(loginData, 800);
+        if (data.user && data.user.id) {
+          handleAuthSuccess(data.user, 800);
         } else {
-          setAuthMode('login');
-          setLoginIdentifier(forgotEmail);
-          setLoginPassword(newResetPassword);
+          const loginData = await apiClient.post('/users/login', {
+            username: forgotEmail,
+            password: newResetPassword,
+            deviceId: getDeviceId(),
+          });
+          if (loginData && loginData.id) {
+            handleAuthSuccess(loginData, 800);
+          } else {
+            setAuthMode('login');
+            setLoginIdentifier(forgotEmail);
+            setLoginPassword(newResetPassword);
+          }
         }
       } else {
         setErrorMsg(data?.error || 'Password reset failed.');
@@ -541,6 +664,8 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
                       value={loginIdentifier}
                       onChange={(e) => {
                         setLoginIdentifier(e.target.value);
+                        setLoginRequiresOtp(false);
+                        setLoginOtpCode('');
                         setErrorMsg('');
                       }}
                       placeholder="Enter your Email or Username"
@@ -591,6 +716,47 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
                   </div>
                 </div>
 
+                {loginRequiresOtp && (
+                  <div className="p-3.5 rounded-2xl bg-cyan-950/40 border border-cyan-500/40 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-bold text-cyan-300">
+                        Gmail Verification OTP ({loginOtpEmail})
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleResendOtp(loginOtpEmail || loginIdentifier, 'login_verify')}
+                        disabled={loading || otpCooldown > 0}
+                        className="text-[11px] font-bold text-amber-400 hover:underline cursor-pointer disabled:opacity-50"
+                      >
+                        {otpCooldown > 0 ? `Resend in ${otpCooldown}s` : 'Resend OTP'}
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      required
+                      maxLength={6}
+                      value={loginOtpCode}
+                      onChange={(e) => setLoginOtpCode(e.target.value)}
+                      placeholder="Enter 6-digit code from Gmail"
+                      className="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-cyan-500/50 text-center font-mono tracking-widest text-base font-bold text-white focus:ring-2 focus:ring-cyan-500"
+                    />
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLoginRequiresOtp(false);
+                          setLoginOtpCode('');
+                          setSuccessMsg('');
+                          setErrorMsg('');
+                        }}
+                        className="text-[10.5px] text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        Cancel verification
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <button
                   type="submit"
                   disabled={loading}
@@ -600,7 +766,7 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
                     <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
                   ) : (
                     <>
-                      <span>Sign In to Your Workspace</span>
+                      <span>{loginRequiresOtp ? 'Verify Gmail OTP & Sign In' : 'Sign In to Your Workspace'}</span>
                       <ArrowRight className="w-4 h-4" />
                     </>
                   )}
@@ -758,6 +924,31 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
                   </div>
                 </div>
 
+                {regOtpSent && (
+                  <div className="p-3.5 rounded-2xl bg-cyan-950/40 border border-cyan-500/40 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-cyan-300">Enter 6-Digit Gmail Verification OTP</label>
+                      <button
+                        type="button"
+                        onClick={() => handleResendOtp(regEmail, 'register', regFullName)}
+                        disabled={loading || otpCooldown > 0}
+                        className="text-[11px] font-bold text-amber-400 hover:underline cursor-pointer disabled:opacity-50"
+                      >
+                        {otpCooldown > 0 ? `Resend in ${otpCooldown}s` : 'Resend OTP'}
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      required
+                      maxLength={6}
+                      value={regOtpCode}
+                      onChange={(e) => setRegOtpCode(e.target.value)}
+                      placeholder="Enter 6-digit code from Gmail"
+                      className="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-cyan-500/50 text-center font-mono tracking-widest text-base font-bold text-white focus:ring-2 focus:ring-cyan-500"
+                    />
+                  </div>
+                )}
+
                 <button
                   type="submit"
                   disabled={loading}
@@ -767,7 +958,7 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
                     <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
                   ) : (
                     <>
-                      <span>Create Isolated Store Account</span>
+                      <span>{regOtpSent ? 'Verify Gmail & Create Account' : 'Send Gmail Verification OTP'}</span>
                       <ArrowRight className="w-4 h-4" />
                     </>
                   )}
@@ -836,15 +1027,25 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
                     <div className="p-3.5 rounded-2xl bg-cyan-950/40 border border-cyan-500/40 text-cyan-200 text-xs space-y-1">
                       <div className="font-bold flex items-center gap-1.5 text-cyan-300">
                         <KeyRound className="w-4 h-4" />
-                        <span>Verification Code Generated</span>
+                        <span>Check Your Gmail Inbox</span>
                       </div>
                       <p>
-                        Your 6-digit recovery code is: <span className="font-mono font-extrabold text-white text-sm bg-cyan-900/80 px-2 py-0.5 rounded">{generatedResetCode}</span>
+                        We sent a 6-digit verification code to <span className="font-bold text-white">{forgotEmail}</span>. Enter it below to reset your password.
                       </p>
                     </div>
 
                     <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-slate-300">6-Digit Verification Code</label>
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-semibold text-slate-300">6-Digit Verification Code</label>
+                        <button
+                          type="button"
+                          onClick={() => handleResendOtp(forgotEmail, 'forgot_password')}
+                          disabled={loading || otpCooldown > 0}
+                          className="text-[11px] font-bold text-amber-400 hover:underline cursor-pointer disabled:opacity-50"
+                        >
+                          {otpCooldown > 0 ? `Resend in ${otpCooldown}s` : 'Resend Code'}
+                        </button>
+                      </div>
                       <input
                         type="text"
                         required
@@ -864,7 +1065,7 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
                           required
                           value={newResetPassword}
                           onChange={(e) => setNewResetPassword(e.target.value)}
-                          placeholder="At least 4 chars"
+                          placeholder="Min 6 chars + A-Z + 0-9 + !@#"
                           className="w-full px-3 py-2.5 rounded-xl bg-slate-950/70 border border-slate-700 text-white text-xs focus:ring-2 focus:ring-indigo-500"
                         />
                       </div>
@@ -878,6 +1079,21 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
                           placeholder="Repeat new password"
                           className="w-full px-3 py-2.5 rounded-xl bg-slate-950/70 border border-slate-700 text-white text-xs focus:ring-2 focus:ring-indigo-500"
                         />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5 text-[10.5px] p-2 rounded-xl bg-slate-950/70 border border-slate-800">
+                      <div className={/[A-Z]/.test(newResetPassword) ? 'text-emerald-400 font-bold' : 'text-slate-500'}>
+                        {/[A-Z]/.test(newResetPassword) ? '✓' : '○'} 1 Capital (A-Z)
+                      </div>
+                      <div className={/[0-9]/.test(newResetPassword) ? 'text-emerald-400 font-bold' : 'text-slate-500'}>
+                        {/[0-9]/.test(newResetPassword) ? '✓' : '○'} 1 Number (0-9)
+                      </div>
+                      <div className={/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?~`]/.test(newResetPassword) ? 'text-emerald-400 font-bold' : 'text-slate-500'}>
+                        {/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?~`]/.test(newResetPassword) ? '✓' : '○'} 1 Symbol (!@#$)
+                      </div>
+                      <div className={newResetPassword.length >= 6 ? 'text-emerald-400 font-bold' : 'text-slate-500'}>
+                        {newResetPassword.length >= 6 ? '✓' : '○'} Min. 6 Chars
                       </div>
                     </div>
 
@@ -944,21 +1160,49 @@ export default function LoginScreen({ onLoginSuccess, initialMode = 'login' }) {
 
 
             {/* Custom Google account entry */}
-            <div className="border-t border-slate-800 pt-3 space-y-2">
-              <span className="text-[11px] text-slate-400 block">Or use custom Google email:</span>
+            <div className="border-t border-slate-800 pt-3 space-y-2.5">
+              <span className="text-[11px] text-slate-400 block">Enter your Gmail address to continue:</span>
               <input
                 type="email"
                 value={googleEmailInput}
-                onChange={(e) => setGoogleEmailInput(e.target.value)}
+                onChange={(e) => {
+                  setGoogleEmailInput(e.target.value);
+                  setGoogleRequiresOtp(false);
+                  setGoogleOtpCode('');
+                }}
                 placeholder="your.google@gmail.com"
                 className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs focus:ring-2 focus:ring-indigo-500"
               />
+              {googleRequiresOtp && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-bold text-cyan-300">Enter 6-Digit Gmail Verification OTP</label>
+                    <button
+                      type="button"
+                      onClick={() => handleResendOtp(googleEmailInput, 'google_verify', googleNameInput)}
+                      disabled={loading || otpCooldown > 0}
+                      className="text-[10.5px] font-bold text-amber-400 hover:underline cursor-pointer disabled:opacity-50"
+                    >
+                      {otpCooldown > 0 ? `Resend in ${otpCooldown}s` : 'Resend OTP'}
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={6}
+                    value={googleOtpCode}
+                    onChange={(e) => setGoogleOtpCode(e.target.value)}
+                    placeholder="123456"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-cyan-500 text-center font-mono tracking-widest text-sm font-bold text-white"
+                  />
+                </div>
+              )}
               <button
                 type="button"
+                disabled={loading}
                 onClick={() => handleGoogleAuth()}
-                className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-colors"
+                className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-60"
               >
-                Continue with this Google Account
+                {loading ? 'Processing...' : googleRequiresOtp ? 'Verify Gmail & Sign In' : 'Continue with this Google Account'}
               </button>
             </div>
           </div>

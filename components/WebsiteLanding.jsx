@@ -61,7 +61,17 @@ import {
 import { BUSINESS_TYPES, getActiveBusinessConfig, setActiveBusinessType } from '../utils/businessConfig';
 import apiClient from '../services/apiClient';
 
-export default function WebsiteLanding({ onLaunchApp, onOpenLogin, onOpenBusinessSelector, currentUser, onLogout, onOpenDownload }) {
+export default function WebsiteLanding({
+  onLaunchApp,
+  onOpenLogin,
+  onOpenBusinessSelector,
+  currentUser,
+  onLogout,
+  onOpenDownload,
+  isLicensed = false,
+  trialInfo = null,
+  onOpenTrialModal,
+}) {
   const [themeMode, setThemeMode] = useState('light');
   const [activeTab, setActiveTab] = useState('pharmacy');
   const [stats, setStats] = useState({
@@ -205,22 +215,36 @@ export default function WebsiteLanding({ onLaunchApp, onOpenLogin, onOpenBusines
               <span>Customer Portal</span>
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
             </a>
-            <a href="#modules" className="hover:text-indigo-600 dark:hover:text-cyan-400 transition-colors">
-              18 Modules
+            <a href="#pricing" className="hover:text-indigo-600 dark:hover:text-cyan-400 transition-colors">
+              Subscription
             </a>
           </nav>
 
           {/* Right Action Controls */}
           <div className="flex items-center gap-3">
-            {/* Download Desktop App Button */}
-            <button
-              onClick={onOpenDownload}
-              className="px-3 py-2 rounded-xl border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-600 dark:text-cyan-400 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
-              title="Download Desktop Edition (100% Offline)"
-            >
-              <Smartphone className="w-3.5 h-3.5 text-cyan-500" />
-              <span className="hidden sm:inline">Offline App</span>
-            </button>
+            {/* Download Desktop App Button - ONLY shown to Paid / Licensed users */}
+            {isLicensed && (
+              <button
+                onClick={onOpenDownload}
+                className="px-3 py-2 rounded-xl border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-600 dark:text-cyan-400 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                title="Download Desktop Edition (100% Offline)"
+              >
+                <Smartphone className="w-3.5 h-3.5 text-cyan-500" />
+                <span className="hidden sm:inline">Offline App</span>
+              </button>
+            )}
+
+            {/* Upgrade / Buy License button for Free Trial users */}
+            {currentUser && !isLicensed && onOpenTrialModal && (
+              <button
+                onClick={onOpenTrialModal}
+                className="px-3 py-2 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                title="Buy Commercial License to Unlock Offline Download"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                <span className="hidden sm:inline">Buy License</span>
+              </button>
+            )}
 
             {/* Theme Toggle */}
             <button
@@ -318,12 +342,22 @@ export default function WebsiteLanding({ onLaunchApp, onOpenLogin, onOpenBusines
               <ExternalLink className="w-4 h-4 text-slate-400" />
             </a>
 
-            <button
-              onClick={onOpenDownload}
-              className="px-6 py-4 rounded-2xl bg-cyan-950/60 hover:bg-cyan-900/60 border border-cyan-500/40 text-cyan-300 font-bold text-sm shadow-xl shadow-cyan-950/30 transition-all hover:scale-105 flex items-center gap-2.5 cursor-pointer"
-            >
-              <span>💻 Download Offline App</span>
-            </button>
+            {isLicensed ? (
+              <button
+                onClick={onOpenDownload}
+                className="px-6 py-4 rounded-2xl bg-cyan-950/60 hover:bg-cyan-900/60 border border-cyan-500/40 text-cyan-300 font-bold text-sm shadow-xl shadow-cyan-950/30 transition-all hover:scale-105 flex items-center gap-2.5 cursor-pointer"
+              >
+                <span>💻 Download Offline App</span>
+              </button>
+            ) : (
+              <button
+                onClick={currentUser && onOpenTrialModal ? onOpenTrialModal : onOpenLogin}
+                className="px-6 py-4 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-sm shadow-xl shadow-amber-500/25 transition-all hover:scale-105 flex items-center gap-2.5 cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>{currentUser ? 'Buy License & Unlock Offline App' : 'Start 30-Day Free Trial'}</span>
+              </button>
+            )}
 
             <button
               onClick={onOpenBusinessSelector}
@@ -612,7 +646,106 @@ export default function WebsiteLanding({ onLaunchApp, onOpenLogin, onOpenBusines
         </div>
       </section>
 
-      {/* 6. ENTERPRISE FOOTER */}
+      {/* 6. SUBSCRIPTION & OFFLINE LICENSE PLANS */}
+      <section id="pricing" className="py-16 bg-slate-50 dark:bg-[#080c1a] border-t border-slate-200 dark:border-slate-800">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+          <div className="text-center space-y-2">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 text-xs font-bold border border-amber-200 dark:border-amber-800">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>Subscription &amp; Offline Licensing</span>
+            </div>
+            <h2 className="text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+              Start with a 30-Day Free Trial. Upgrade for Offline Desktop Access.
+            </h2>
+            <p className="text-sm text-slate-500 dark:text-slate-400 max-w-2xl mx-auto">
+              Evaluate the full cloud POS &amp; ERP workspace free for 30 days. Purchase a commercial license anytime to unlock lifetime access and download the 100% offline Windows desktop edition.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {/* Package 1: Invoices & Purchases (Single User - Rs. 2,500 / year) */}
+            <div className="glass-card p-6 rounded-3xl border border-slate-200 dark:border-slate-800 space-y-4">
+              <div className="text-xs font-bold uppercase tracking-wider text-cyan-600 dark:text-cyan-400">Package 1 • Starter POS</div>
+              <div className="text-2xl font-extrabold text-slate-900 dark:text-white">
+                Rs. 2,500 <span className="text-xs font-normal text-slate-500">/ annually</span>
+              </div>
+              <ul className="text-xs text-slate-600 dark:text-slate-300 space-y-2">
+                <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-500" /> Making Sale Invoices &amp; POS Billing</li>
+                <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-500" /> Purchase Bills &amp; Supplier Entry</li>
+                <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-500" /> Single User Account Only (1 User)</li>
+              </ul>
+              <button
+                onClick={currentUser && onOpenTrialModal ? onOpenTrialModal : onOpenLogin}
+                className="w-full py-3 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold transition-colors cursor-pointer"
+              >
+                {currentUser ? 'Select Starter Package' : 'Sign In to Subscribe'}
+              </button>
+            </div>
+
+            {/* Package 2: Invoices, Purchases, Inventory & Profit Report (Single User - Rs. 4,000 / year) */}
+            <div className="p-6 rounded-3xl bg-gradient-to-b from-indigo-950 to-slate-900 text-white border-2 border-indigo-500 shadow-2xl space-y-4 relative">
+              <span className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full bg-indigo-600 text-[10px] font-bold uppercase tracking-wider">
+                Most Popular • Single User
+              </span>
+              <div className="text-xs font-bold uppercase tracking-wider text-indigo-300">Package 2 • Business ERP</div>
+              <div className="text-2xl font-extrabold">
+                Rs. 4,000 <span className="text-xs font-normal text-slate-300">/ annually</span>
+              </div>
+              <ul className="text-xs text-slate-200 space-y-2">
+                <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-400" /> Sale Invoices &amp; Purchase Bills</li>
+                <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-400" /> Full Inventory &amp; Expiry Control</li>
+                <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-400" /> Live Profit &amp; Sales Reports</li>
+                <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-400" /> Single User Account Only (1 User)</li>
+              </ul>
+              {isLicensed ? (
+                <button
+                  onClick={onOpenDownload}
+                  className="w-full py-3 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-500 hover:from-cyan-400 hover:to-indigo-400 text-white text-xs font-bold transition-all cursor-pointer"
+                >
+                  Download Offline Desktop App
+                </button>
+              ) : (
+                <button
+                  onClick={currentUser && onOpenTrialModal ? onOpenTrialModal : onOpenLogin}
+                  className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-slate-950 text-xs font-bold transition-all cursor-pointer"
+                >
+                  {currentUser ? 'Select Business Package' : 'Sign In to Subscribe'}
+                </button>
+              )}
+            </div>
+
+            {/* Package 3: Full Access Package (Rs. 8,000 / year) */}
+            <div className="glass-card p-6 rounded-3xl border border-slate-200 dark:border-slate-800 space-y-4">
+              <div className="text-xs font-bold uppercase tracking-wider text-purple-600 dark:text-purple-400">Package 3 • Full Access</div>
+              <div className="text-2xl font-extrabold text-slate-900 dark:text-white">
+                Rs. 8,000 <span className="text-xs font-normal text-slate-500">/ annually</span>
+              </div>
+              <ul className="text-xs text-slate-600 dark:text-slate-300 space-y-2">
+                <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-500" /> Complete POS, Purchases &amp; Inventory</li>
+                <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-500" /> Accounts, Bank Linking, HR &amp; Fixed Assets</li>
+                <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-500" /> Multi-User Roles &amp; Offline Desktop App</li>
+              </ul>
+              {isLicensed ? (
+                <button
+                  onClick={onOpenDownload}
+                  className="w-full py-3 rounded-xl border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-600 dark:text-cyan-300 text-xs font-bold transition-colors cursor-pointer"
+                >
+                  Download Offline Desktop App
+                </button>
+              ) : (
+                <button
+                  onClick={currentUser && onOpenTrialModal ? onOpenTrialModal : onOpenLogin}
+                  className="w-full py-3 rounded-xl border border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 text-xs font-bold transition-colors cursor-pointer"
+                >
+                  {currentUser ? 'Select Full Access' : 'Sign In to Subscribe'}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 7. ENTERPRISE FOOTER */}
       <footer className="py-12 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 bg-white dark:bg-[#060813]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-6">
           <div className="flex items-center gap-3">

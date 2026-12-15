@@ -101,6 +101,9 @@ async function request(endpoint, options = {}) {
     const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
+      if (response.status === 403 && data?.trialExpired && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('pos_trial_expired', { detail: data }));
+      }
       const error = new Error(data.error || data.message || `HTTP error! status: ${response.status}`);
       error.status = response.status;
       error.data = data;

@@ -216,6 +216,76 @@ export default function AccountsAgingLedgerMaster({ themeMode = 'light', isLight
 
   // Voucher Posting Modal State
   const [showVoucherModal, setShowVoucherModal] = useState(false);
+
+  // Linked Bank Accounts State ("Link with bank")
+  const [linkedBanks, setLinkedBanks] = useState([]);
+  const [showLinkBankModal, setShowLinkBankModal] = useState(false);
+  const [bankNameInput, setBankNameInput] = useState('');
+  const [bankAccountTitle, setBankAccountTitle] = useState('');
+  const [bankAccountNumber, setBankAccountNumber] = useState('');
+  const [bankIban, setBankIban] = useState('');
+  const [bankBranchCode, setBankBranchCode] = useState('');
+  const [bankAccountType, setBankAccountType] = useState('Bank');
+  const [bankOpeningBalance, setBankOpeningBalance] = useState('');
+  const [bankIsDefault, setBankIsDefault] = useState(true);
+  const [savingBank, setSavingBank] = useState(false);
+
+  const fetchLinkedBanks = async () => {
+    try {
+      const res = await apiClient.get('/accounts/banks');
+      if (Array.isArray(res)) setLinkedBanks(res);
+    } catch (e) {}
+  };
+
+  useEffect(() => {
+    fetchLinkedBanks();
+  }, []);
+
+  const handleLinkBankSubmit = async (e) => {
+    e.preventDefault();
+    if (!bankNameInput.trim() || !bankAccountTitle.trim() || !bankAccountNumber.trim()) {
+      showToast('Bank Name, Account Title, and Account Number are required.');
+      return;
+    }
+    setSavingBank(true);
+    try {
+      await apiClient.post('/accounts/banks', {
+        bankName: bankNameInput.trim(),
+        accountTitle: bankAccountTitle.trim(),
+        accountNumber: bankAccountNumber.trim(),
+        iban: bankIban.trim(),
+        branchCode: bankBranchCode.trim(),
+        accountType: bankAccountType,
+        openingBalance: parseFloat(bankOpeningBalance || 0) || 0,
+        isDefault: bankIsDefault,
+      });
+      setBankNameInput('');
+      setBankAccountTitle('');
+      setBankAccountNumber('');
+      setBankIban('');
+      setBankBranchCode('');
+      setBankOpeningBalance('');
+      setShowLinkBankModal(false);
+      await fetchLinkedBanks();
+      if (typeof fetchAccountsData === 'function') fetchAccountsData();
+      showToast('Bank account linked successfully!');
+    } catch (err) {
+      showToast(err.data?.error || err.message || 'Failed to link bank account.');
+    } finally {
+      setSavingBank(false);
+    }
+  };
+
+  const handleDeleteLinkedBank = async (id) => {
+    try {
+      await apiClient.delete(`/accounts/banks/${id}`);
+      await fetchLinkedBanks();
+      if (typeof fetchAccountsData === 'function') fetchAccountsData();
+      showToast('Linked bank account removed.');
+    } catch (err) {
+      showToast('Failed to remove linked bank account.');
+    }
+  };
   const [voucherType, setVoucherType] = useState('CustomerReceipt');
   const [voucherPartyType, setVoucherPartyType] = useState('Customer');
   const [voucherPartyId, setVoucherPartyId] = useState('');
@@ -1795,6 +1865,18 @@ export default function AccountsAgingLedgerMaster({ themeMode = 'light', isLight
           >
             <Building2 className="w-4 h-4 text-cyan-200" />
             <span>🏛️ ASSETS & NET WORTH</span>
+          </button>
+
+          <button
+            onClick={() => {
+              setActiveTab('bankOnline');
+              setShowLinkBankModal(true);
+            }}
+            className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-extrabold text-xs shadow-lg shadow-blue-500/20 flex items-center gap-2 transition-all cursor-pointer border border-blue-400/40"
+            title="Connect Business Bank Account, IBAN, JazzCash or Easypaisa"
+          >
+            <Landmark className="w-4 h-4" />
+            <span>LINK WITH BANK ({linkedBanks.length})</span>
           </button>
 
           <button
@@ -3707,7 +3789,45 @@ export default function AccountsAgingLedgerMaster({ themeMode = 'light', isLight
                   <PlusCircle className="w-4 h-4" />
                   <span>+ ADD BANK RECEIPT</span>
                 </button>
+                <button
+                  onClick={() => setShowLinkBankModal(true)}
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-md flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Landmark className="w-4 h-4" />
+                  <span>LINK WITH BANK</span>
+                </button>
               </div>
+            </div>
+
+            {/* Linked Bank Accounts Strip */}
+            <div className={`p-3 rounded-2xl border ${isLight ? 'bg-white border-slate-200' : 'bg-[#071022] border-slate-800'}`}>
+              <div className="flex items-center justify-between mb-2">
+                <span className="font-black text-[11px] uppercase tracking-wider text-blue-500 flex items-center gap-1.5">
+                  <Landmark className="w-3.5 h-3.5" />
+                  <span>Linked Bank &amp; Digital Accounts ({linkedBanks.length})</span>
+                </span>
+                <button type="button" onClick={() => setShowLinkBankModal(true)} className="text-[11px] font-bold text-emerald-500 hover:underline cursor-pointer">+ Link New Bank</button>
+              </div>
+              {linkedBanks.length === 0 ? (
+                <p className={`text-[11px] ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>No bank accounts linked yet. Click &ldquo;LINK WITH BANK&rdquo; to connect your business bank, IBAN, JazzCash, or Easypaisa account.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {linkedBanks.map((b) => (
+                    <div key={b.id} className={`p-2.5 rounded-xl border flex items-start justify-between gap-2 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-900/70 border-slate-700'}`}>
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-extrabold text-xs truncate">{b.bankName}</span>
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-blue-500/15 text-blue-400">{b.accountType}</span>
+                          {b.isDefault && <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-500/15 text-emerald-400">Primary</span>}
+                        </div>
+                        <div className={`text-[11px] font-semibold truncate ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>{b.accountTitle}</div>
+                        <div className="text-[10px] font-mono text-slate-400 truncate">A/C: {b.accountNumber}{b.iban ? ` • IBAN: ${b.iban}` : ''}</div>
+                      </div>
+                      <button type="button" onClick={() => handleDeleteLinkedBank(b.id)} className="text-rose-400 hover:text-rose-500 text-[10px] font-bold px-1.5 py-0.5 rounded hover:bg-rose-500/10 cursor-pointer shrink-0" title="Unlink Bank Account">✕</button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Row 2: Interactive Date & Period Navigator with Manual Date Picker */}
@@ -4788,6 +4908,28 @@ export default function AccountsAgingLedgerMaster({ themeMode = 'light', isLight
                 </div>
               </div>
 
+              {(voucherPaymentMethod === 'BankTransfer' || voucherPaymentMethod === 'Cheque') && linkedBanks.length > 0 && (
+                <div>
+                  <label className={`block font-bold mb-1 text-[11px] ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                    Linked Bank / Wallet Account
+                  </label>
+                  <select
+                    value={voucherReference}
+                    onChange={(e) => setVoucherReference(e.target.value)}
+                    className={`w-full px-3 py-2 rounded-xl border text-xs focus:outline-none ${
+                      isLight ? 'bg-slate-50 border-slate-300 text-slate-900' : 'bg-slate-950 border-slate-700 text-slate-200'
+                    }`}
+                  >
+                    <option value="">-- Select Linked Bank Account --</option>
+                    {linkedBanks.map((b) => (
+                      <option key={b.id} value={`${b.bankName} (${b.accountNumber})`}>
+                        {b.bankName} — {b.accountTitle} ({b.accountNumber})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               {/* 5. Reference & Notes */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -5815,6 +5957,71 @@ export default function AccountsAgingLedgerMaster({ themeMode = 'light', isLight
           </div>
         );
       })()}
-    </div>
+    
+      {/* Link with Bank Modal */}
+      {showLinkBankModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+          <div className={`w-full max-w-md rounded-2xl border p-6 shadow-2xl space-y-4 ${isLight ? 'bg-white border-slate-200 text-slate-900' : 'bg-[#0b1020] border-slate-700 text-white'}`}>
+            <div className="flex items-center justify-between border-b border-slate-700/40 pb-3">
+              <div className="flex items-center gap-2">
+                <Landmark className="w-5 h-5 text-emerald-400" />
+                <h3 className="font-extrabold text-sm uppercase tracking-wide">Link Bank Account</h3>
+              </div>
+              <button type="button" onClick={() => setShowLinkBankModal(false)} className="text-slate-400 hover:text-rose-400 font-bold text-sm cursor-pointer">✕</button>
+            </div>
+            <form onSubmit={handleLinkBankSubmit} className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold mb-1">Account Type</label>
+                  <select value={bankAccountType} onChange={(e) => setBankAccountType(e.target.value)} className={`w-full px-3 py-2 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-900 border-slate-700 text-white'}`}>
+                    <option value="Bank">Commercial Bank</option>
+                    <option value="JazzCash">JazzCash</option>
+                    <option value="Easypaisa">Easypaisa</option>
+                    <option value="SadaPay">SadaPay</option>
+                    <option value="NayaPay">NayaPay</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Bank / Wallet Name *</label>
+                  <input type="text" required value={bankNameInput} onChange={(e) => setBankNameInput(e.target.value)} placeholder="e.g. Meezan Bank / HBL" className={`w-full px-3 py-2 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-900 border-slate-700 text-white'}`} />
+                </div>
+              </div>
+              <div>
+                <label className="block font-bold mb-1">Account Title *</label>
+                <input type="text" required value={bankAccountTitle} onChange={(e) => setBankAccountTitle(e.target.value)} placeholder="Business or Owner Account Title" className={`w-full px-3 py-2 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-900 border-slate-700 text-white'}`} />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold mb-1">Account Number *</label>
+                  <input type="text" required value={bankAccountNumber} onChange={(e) => setBankAccountNumber(e.target.value)} placeholder="01234567890123" className={`w-full px-3 py-2 rounded-xl border font-mono ${isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-900 border-slate-700 text-white'}`} />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Branch Code</label>
+                  <input type="text" value={bankBranchCode} onChange={(e) => setBankBranchCode(e.target.value)} placeholder="0412" className={`w-full px-3 py-2 rounded-xl border font-mono ${isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-900 border-slate-700 text-white'}`} />
+                </div>
+              </div>
+              <div>
+                <label className="block font-bold mb-1">IBAN (Optional)</label>
+                <input type="text" value={bankIban} onChange={(e) => setBankIban(e.target.value)} placeholder="PK36MEZN0002..." className={`w-full px-3 py-2 rounded-xl border font-mono uppercase ${isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-900 border-slate-700 text-white'}`} />
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex-1">
+                  <label className="block font-bold mb-1">Opening Balance (Rs.)</label>
+                  <input type="number" value={bankOpeningBalance} onChange={(e) => setBankOpeningBalance(e.target.value)} placeholder="0" className={`w-full px-3 py-2 rounded-xl border font-mono ${isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-900 border-slate-700 text-white'}`} />
+                </div>
+                <label className="flex items-center gap-2 pt-5 font-bold cursor-pointer">
+                  <input type="checkbox" checked={bankIsDefault} onChange={(e) => setBankIsDefault(e.target.checked)} className="rounded" />
+                  <span>Set as Primary</span>
+                </label>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setShowLinkBankModal(false)} className={`px-4 py-2 rounded-xl font-bold cursor-pointer ${isLight ? 'bg-slate-200 text-slate-700' : 'bg-slate-800 text-slate-300'}`}>Cancel</button>
+                <button type="submit" disabled={savingBank} className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer disabled:opacity-60">{savingBank ? 'Linking...' : 'Link Bank Account'}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+</div>
   );
 }
