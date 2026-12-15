@@ -1,8 +1,204 @@
 const express = require('express');
 const router = express.Router();
 const prisma = require('../lib/prisma');
-const { verifyLicenseKey, generateLicenseKey } = require('../lib/license');
+const { verifyLicenseKey, generateLicenseKey, PACKAGE_PLANS, getPackagePolicy, isLicenseActive } = require('../lib/license');
+const { sendOtpEmail } = require('../lib/mailer');
 const crypto = require('crypto');
+
+function canonicalizeEmail(rawEmail) {
+  if (!rawEmail) return '';
+  const clean = String(rawEmail).toLowerCase().trim();
+  const atIdx = clean.indexOf('@');
+  if (atIdx < 1) return clean;
+  let local = clean.slice(0, atIdx);
+  let domain = clean.slice(atIdx + 1);
+  if (domain === 'googlemail.com') domain = 'gmail.com';
+  if (domain === 'gmail.com') {
+    const plusIdx = local.indexOf('+');
+    if (plusIdx !== -1) local = local.slice(0, plusIdx);
+    local = local.replace(/\./g, '');
+  }
+  return `${local}@${domain}`;
+}
+
+function validateStrongPassword(pwd) {
+  const clean = String(pwd || '').trim();
+  if (clean.length < 6) return 'Password must be at least 6 characters long.';
+  if (!/[A-Z]/.test(clean)) return 'Password must contain at least one uppercase letter (A-Z).';
+  if (!/[0-9]/.test(clean)) return 'Password must contain at least one number (0-9).';
+  if (!/[^A-Za-z0-9]/.test(clean)) return 'Password must contain at least one special symbol (!@#$%^&* etc.).';
+  return null;
+}
+
+function parseTrustedDevices(user) {
+  if (!user || !user.trustedDevices) return [];
+  try {
+    const parsed = JSON.parse(user.trustedDevices);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function hasTrustedDevice(user, deviceId) {
+  if (!deviceId) return false;
+  return parseTrustedDevices(user).includes(String(deviceId).trim());
+}
+
+function appendTrustedDevice(user, deviceId) {
+  if (!deviceId) return user?.trustedDevices || null;
+  const cleanDev = String(deviceId).trim();
+  if (!cleanDev) return user?.trustedDevices || null;
+  const list = parseTrustedDevices(user);
+  if (!list.includes(cleanDev)) {
+    list.push(cleanDev);
+  }
+  return JSON.stringify(list.slice(-20));
+}
+
+async function findUserByEmailOrCanonical(rawEmail, include = undefined) {
+  const cleanEmail = String(rawEmail || '').toLowerCase().trim();
+  if (!cleanEmail || !cleanEmail.includes('@')) return null;
+  const canonEmail = canonicalizeEmail(cleanEmail);
+
+  let user = await prisma.user.findFirst({
+    where: {
+      OR: [
+        { email: cleanEmail },
+        { canonicalEmail: canonEmail },
+        { email: canonEmail },
+      ],
+    },
+    ...(include ? { include } : {}),
+  });
+
+  if (!user && canonEmail.endsWith('@gmail.com')) {
+    const gmailUsers = await prisma.user.findMany({
+      where: {
+        OR: [
+          { email: { contains: '@gmail.com' } },
+          { email: { contains: '@googlemail.com' } },
+        ],
+      },
+      ...(include ? { include } : {}),
+    });
+    user = gmailUsers.find((u) => u.email && canonicalizeEmail(u.email) === canonEmail) || null;
+  }
+
+  // Backfill canonicalEmail if missing on legacy user
+  if (user && !user.canonicalEmail && user.email) {
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { canonicalEmail: canonicalizeEmail(user.email) },
+    }).catch(() => null);
+  }
+
+  return user;
+}
+
+async function createAndSendOtp({ email, purpose, fullName = '', enforceCooldown = false }) {
+  const cleanEmail = String(email || '').toLowerCase().trim();
+  const canonEmail = canonicalizeEmail(cleanEmail);
+
+  if (enforceCooldown) {
+    const latest = await prisma.emailOtp.findFirst({
+      where: { email: canonEmail, purpose },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (latest) {
+      const elapsedSec = Math.floor((Date.now() - new Date(latest.createdAt).getTime()) / 1000);
+      if (elapsedSec < 25) {
+        return { cooldown: true, waitSeconds: 25 - elapsedSec };
+      }
+    }
+  }
+
+  const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+  const ttlMs = purpose === 'forgot_password' ? 15 * 60 * 1000 : 10 * 60 * 1000;
+  const expiresAt = new Date(Date.now() + ttlMs);
+
+  await prisma.emailOtp.deleteMany({
+    where: { email: canonEmail, purpose },
+  });
+
+  await prisma.emailOtp.create({
+    data: {
+      email: canonEmail,
+      code: otpCode,
+      purpose,
+      expiresAt,
+      verified: false,
+      attempts: 0,
+    },
+  });
+
+  await sendOtpEmail({
+    to: cleanEmail,
+    code: otpCode,
+    purpose,
+    fullName: fullName ? String(fullName).trim() : '',
+  });
+
+  return { cooldown: false, code: otpCode, canonEmail };
+}
+
+async function verifyOtpCode({ email, purpose, otpCode }) {
+  const canonEmail = canonicalizeEmail(email);
+  const cleanOtp = String(otpCode || '').trim();
+  const otpRecord = await prisma.emailOtp.findFirst({
+    where: { email: canonEmail, purpose },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  if (!otpRecord) {
+    return { valid: false, error: 'No active verification OTP found. Please request a new OTP code.' };
+  }
+  if (new Date(otpRecord.expiresAt) < new Date()) {
+    return { valid: false, error: 'Verification OTP has expired. Please click Resend OTP to get a new code.' };
+  }
+  if ((otpRecord.attempts || 0) >= 5) {
+    return { valid: false, error: 'Too many invalid OTP attempts. Please click Resend OTP for a fresh code.' };
+  }
+  if (otpRecord.code.trim() !== cleanOtp) {
+    await prisma.emailOtp.update({
+      where: { id: otpRecord.id },
+      data: { attempts: { increment: 1 } },
+    }).catch(() => null);
+    return { valid: false, error: 'Invalid Gmail verification OTP code. Please check your inbox and try again.' };
+  }
+
+  await prisma.emailOtp.update({
+    where: { id: otpRecord.id },
+    data: { verified: true },
+  }).catch(() => null);
+
+  return { valid: true, otpRecord };
+}
+
+function buildAuthResponse(user, userCompany) {
+  const licState = isLicenseActive(user);
+  const isUserLicensed = licState.active;
+  return {
+    id: user.id,
+    username: user.username,
+    fullName: user.fullName,
+    email: user.email,
+    role: user.role,
+    branch: user.branch,
+    permissions: user.permissions,
+    authProvider: user.authProvider || 'email',
+    emailVerified: Boolean(user.emailVerified),
+    isLicensed: isUserLicensed,
+    licenseExpired: licState.expired,
+    licenseType: user.licenseType || (isUserLicensed ? 'Commercial' : 'Trial'),
+    licenseActivatedAt: user.licenseActivatedAt || null,
+    licenseExpiresAt: user.licenseExpiresAt || null,
+    packagePolicy: getPackagePolicy(isUserLicensed ? user.licenseType : 'Trial'),
+    createdAt: user.createdAt,
+    avatarUrl: user.avatarUrl,
+    company: userCompany,
+  };
+}
 
 function hashPassword(password) {
   if (!password) return '';
@@ -147,6 +343,128 @@ router.post('/wipe-all-data', async (req, res) => {
   }
 });
 
+// POST /api/users/send-signup-otp - Send real-time Gmail/Email verification OTP before registration
+router.post('/send-signup-otp', async (req, res) => {
+  try {
+    const { email, fullName, purpose, isResend } = req.body;
+    if (!email || !String(email).includes('@')) {
+      return res.status(400).json({ error: 'A valid Gmail / email address is required.' });
+    }
+
+    const cleanEmail = String(email).toLowerCase().trim();
+    const otpPurpose = purpose === 'google_verify' ? 'google_verify' : 'register';
+
+    // Strict Single-Gmail Enforcement: block duplicate accounts across devices & Gmail dot/+ aliases
+    const existingUser = await findUserByEmailOrCanonical(cleanEmail);
+
+    if (existingUser) {
+      return res.status(400).json({
+        error: 'An account with this Gmail already exists. Only one account is allowed per Gmail. Please sign in instead.',
+        accountExists: true,
+      });
+    }
+
+    const otpRes = await createAndSendOtp({
+      email: cleanEmail,
+      purpose: otpPurpose,
+      fullName: fullName ? String(fullName).trim() : '',
+      enforceCooldown: Boolean(isResend),
+    });
+
+    if (otpRes.cooldown) {
+      return res.status(429).json({
+        error: `Please wait ${otpRes.waitSeconds}s before requesting another OTP code.`,
+        waitSeconds: otpRes.waitSeconds,
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: `Verification OTP sent to ${cleanEmail}. Please check your Gmail inbox.`,
+      email: cleanEmail,
+    });
+  } catch (err) {
+    console.error('Error sending signup OTP:', err);
+    return res.status(500).json({ error: err.message || 'Failed to send verification OTP email.' });
+  }
+});
+
+// POST /api/users/resend-otp - Unified Resend OTP endpoint for Register, Sign-In, Google & Forgot Password
+router.post('/resend-otp', async (req, res) => {
+  try {
+    const { email, purpose = 'register', fullName } = req.body;
+    const allowedPurposes = ['register', 'login_verify', 'google_verify', 'forgot_password'];
+    const otpPurpose = allowedPurposes.includes(purpose) ? purpose : 'register';
+
+    if (!email || !String(email).trim()) {
+      return res.status(400).json({ error: 'Email address is required to resend OTP.' });
+    }
+
+    const cleanInput = String(email).toLowerCase().trim();
+    let deliveryEmail = cleanInput;
+    let targetFullName = fullName ? String(fullName).trim() : '';
+    let matchedUser = null;
+
+    if (otpPurpose === 'register') {
+      const existingUser = await findUserByEmailOrCanonical(cleanInput);
+      if (existingUser) {
+        return res.status(400).json({
+          error: 'An account with this Gmail already exists. Only one account is allowed per Gmail.',
+        });
+      }
+    } else if (otpPurpose === 'login_verify' || otpPurpose === 'forgot_password') {
+      matchedUser = await findUserByEmailOrCanonical(cleanInput);
+      if (!matchedUser) {
+        matchedUser = await prisma.user.findFirst({ where: { username: cleanInput } });
+      }
+      if (!matchedUser || !matchedUser.email || !matchedUser.email.includes('@')) {
+        return res.status(404).json({ error: 'No registered account with a valid email was found.' });
+      }
+      deliveryEmail = matchedUser.email;
+      targetFullName = matchedUser.fullName || targetFullName;
+    } else if (otpPurpose === 'google_verify') {
+      matchedUser = await findUserByEmailOrCanonical(cleanInput);
+      if (matchedUser?.email) {
+        deliveryEmail = matchedUser.email;
+        targetFullName = matchedUser.fullName || targetFullName;
+      }
+    }
+
+    const otpRes = await createAndSendOtp({
+      email: deliveryEmail,
+      purpose: otpPurpose,
+      fullName: targetFullName,
+      enforceCooldown: true,
+    });
+
+    if (otpRes.cooldown) {
+      return res.status(429).json({
+        error: `Please wait ${otpRes.waitSeconds}s before resending OTP.`,
+        waitSeconds: otpRes.waitSeconds,
+      });
+    }
+
+    if (otpPurpose === 'forgot_password' && matchedUser) {
+      await prisma.user.update({
+        where: { id: matchedUser.id },
+        data: {
+          resetToken: otpRes.code,
+          resetTokenExpires: new Date(Date.now() + 15 * 60 * 1000),
+        },
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: `A new verification OTP has been sent to ${deliveryEmail}. Please check your Gmail inbox.`,
+      email: deliveryEmail,
+    });
+  } catch (err) {
+    console.error('Error resending OTP:', err);
+    return res.status(500).json({ error: err.message || 'Failed to resend OTP email.' });
+  }
+});
+
 router.post('/register', async (req, res) => {
   try {
     const {
@@ -154,6 +472,8 @@ router.post('/register', async (req, res) => {
       email,
       password,
       username,
+      otpCode,
+      deviceId,
       businessName,
       businessType,
       storeName,
@@ -169,41 +489,44 @@ router.post('/register', async (req, res) => {
       return res.status(400).json({ error: 'Full Name, Email, and Password are required.' });
     }
 
-    const cleanEmail = String(email).toLowerCase().trim();
-    const cleanPassword = String(password).trim();
+    if (!otpCode || String(otpCode).trim().length < 4) {
+      return res.status(400).json({ error: 'Email verification OTP code is required. Please verify your Gmail first.' });
+    }
 
-    if (cleanPassword.length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters long.' });
+    const cleanEmail = String(email).toLowerCase().trim();
+    const canonEmail = canonicalizeEmail(cleanEmail);
+    const cleanPassword = String(password).trim();
+    const cleanOtp = String(otpCode).trim();
+
+    const pwdErr = validateStrongPassword(cleanPassword);
+    if (pwdErr) {
+      return res.status(400).json({ error: pwdErr });
     }
-    if (!/[A-Z]/.test(cleanPassword)) {
-      return res.status(400).json({ error: 'Password must contain at least one uppercase letter (A-Z).' });
-    }
-    if (!/[0-9]/.test(cleanPassword)) {
-      return res.status(400).json({ error: 'Password must contain at least one number (0-9).' });
-    }
-    if (!/[^A-Za-z0-9]/.test(cleanPassword)) {
-      return res.status(400).json({ error: 'Password must contain at least one special symbol (!@#$%^&* etc.).' });
-    }
+
     let cleanUsername = username
       ? String(username).toLowerCase().trim()
       : cleanEmail.split('@')[0].replace(/[^a-z0-9_]/g, '');
 
     if (!cleanUsername) cleanUsername = 'user_' + Math.floor(1000 + Math.random() * 9000);
 
-    // Check if email or username already taken
-    const existing = await prisma.user.findFirst({
-      where: {
-        OR: [
-          { email: cleanEmail },
-          { username: cleanUsername },
-        ],
-      },
-    });
+    // Strictly 1 account per Gmail/email (even across devices or dot/+ aliases)
+    const existingByEmail = await findUserByEmailOrCanonical(cleanEmail);
+    if (existingByEmail) {
+      return res.status(400).json({
+        error: 'An account with this Gmail already exists. Another account cannot be created on the same Gmail.',
+      });
+    }
 
-    if (existing) {
-      if (existing.email && existing.email.toLowerCase() === cleanEmail) {
-        return res.status(400).json({ error: 'An account with this email address already exists. Please log in.' });
-      }
+    // Verify OTP before creating account
+    const otpCheck = await verifyOtpCode({ email: cleanEmail, purpose: 'register', otpCode: cleanOtp });
+    if (!otpCheck.valid) {
+      return res.status(400).json({ error: otpCheck.error });
+    }
+
+    const existingByUsername = await prisma.user.findFirst({
+      where: { username: cleanUsername },
+    });
+    if (existingByUsername) {
       cleanUsername = `${cleanUsername}_${Math.floor(100 + Math.random() * 900)}`;
     }
 
@@ -211,10 +534,13 @@ router.post('/register', async (req, res) => {
       data: {
         fullName: fullName.trim(),
         email: cleanEmail,
+        canonicalEmail: canonEmail,
         username: cleanUsername,
         password: hashPassword(cleanPassword),
         role: 'Admin',
         isActive: true,
+        emailVerified: true,
+        trustedDevices: deviceId ? appendTrustedDevice(null, deviceId) : null,
         authProvider: 'email',
         salary: 0,
         commissionRate: 0,
@@ -239,12 +565,11 @@ router.post('/register', async (req, res) => {
     });
 
     let userCompany = null;
-    // Create default vendor and counter-sale customer for this user workspace
     try {
       await prisma.vendor.create({
         data: {
-          vendorNo: Math.floor(1000 + Math.random() * 8999),
-          name: `${businessName ? businessName.trim() : 'Direct Supplier'} (Main)`,
+          vendorNo: 1,
+          name: `${businessName ? businessName.trim() : 'General Vendor'}`,
           area: 'Wholesale Market',
           contactNo: 'N/A',
           userId: newUser.id,
@@ -252,8 +577,8 @@ router.post('/register', async (req, res) => {
       });
       await prisma.customer.create({
         data: {
-          accountNo: Math.floor(1000 + Math.random() * 8999),
-          name: 'Walk-in / Counter Customer',
+          accountNo: 1,
+          name: 'Counter Sale',
           address: 'Store Counter',
           contactNo: 'N/A',
           customerType: 'Retailer',
@@ -288,27 +613,24 @@ router.post('/register', async (req, res) => {
     }
 
     res.status(201).json({
-      id: newUser.id,
-      username: newUser.username,
-      fullName: newUser.fullName,
-      email: newUser.email,
-      role: newUser.role,
-      branch: newUser.branch,
-      permissions: newUser.permissions,
-      authProvider: newUser.authProvider,
-      company: userCompany,
-      message: 'Account created successfully!',
+      ...buildAuthResponse(newUser, userCompany),
+      message: 'Gmail verified and account created successfully!',
     });
   } catch (err) {
     console.error('Error registering user:', err);
+    if (err.code === 'P2002') {
+      return res.status(400).json({
+        error: 'An account with this Gmail already exists. Only one account is allowed per Gmail.',
+      });
+    }
     res.status(500).json({ error: err.message || 'Registration failed' });
   }
 });
 
-// POST /api/users/login - Authenticate user account with Email or Username
+// POST /api/users/login - Strict authentication with Gmail OTP verification on unverified account or new device
 router.post('/login', async (req, res) => {
   try {
-    const { username, email, password } = req.body;
+    const { username, email, password, otpCode, deviceId } = req.body;
     const identifier = username || email;
     if (!identifier || !password) {
       return res.status(400).json({ error: 'Username/Email and Password are required' });
@@ -318,25 +640,17 @@ router.post('/login', async (req, res) => {
     const cleanId = String(identifier).toLowerCase().trim();
     const cleanPassword = String(password).trim();
 
-    let user = await prisma.user.findFirst({
-      where: {
-        OR: [
-          { username: cleanId },
-          { email: cleanId },
-        ],
-      },
-      include: { branch: true, permissions: true },
-    });
-
+    let user = null;
+    if (cleanId.includes('@')) {
+      user = await findUserByEmailOrCanonical(cleanId, { branch: true, permissions: true });
+    }
     if (!user) {
-      const allUsers = await prisma.user.findMany({
+      user = await prisma.user.findFirst({
+        where: {
+          OR: [{ username: cleanId }, { email: cleanId }],
+        },
         include: { branch: true, permissions: true },
       });
-      user = allUsers.find(
-        (u) =>
-          (u.username && u.username.toLowerCase().trim() === cleanId) ||
-          (u.email && u.email.toLowerCase().trim() === cleanId)
-      );
     }
 
     if (!user) {
@@ -351,51 +665,114 @@ router.post('/login', async (req, res) => {
     if (!isPasswordValid) {
       return res.status(401).json({ error: 'Invalid username or password' });
     } else if (!user.password.startsWith('scrypt:')) {
-      // Auto upgrade plain text to scrypt
       await prisma.user.update({
         where: { id: user.id },
-        data: { password: hashPassword(cleanPassword) }
+        data: { password: hashPassword(cleanPassword) },
       }).catch(() => null);
     }
 
+    // Strict paid-software verification: require Gmail OTP if email is not verified OR logging in from a new device/laptop
+    const hasEmailForOtp = Boolean(user.email && user.email.includes('@'));
+    const needsEmailVerify = !user.emailVerified;
+    const needsDeviceVerify = Boolean(deviceId && !hasTrustedDevice(user, deviceId));
+
+    if (hasEmailForOtp && (needsEmailVerify || needsDeviceVerify)) {
+      if (!otpCode || !String(otpCode).trim()) {
+        await createAndSendOtp({
+          email: user.email,
+          purpose: 'login_verify',
+          fullName: user.fullName || '',
+          enforceCooldown: false,
+        });
+        return res.json({
+          requiresVerification: true,
+          purpose: 'login_verify',
+          reason: needsEmailVerify ? 'email_unverified' : 'new_device',
+          email: user.email,
+          message: `Gmail verification OTP sent to ${user.email}. Please enter the 6-digit code to verify this ${needsDeviceVerify && !needsEmailVerify ? 'new device' : 'account'}.`,
+        });
+      }
+
+      const otpCheck = await verifyOtpCode({
+        email: user.email,
+        purpose: 'login_verify',
+        otpCode: String(otpCode).trim(),
+      });
+      if (!otpCheck.valid) {
+        return res.status(400).json({ error: otpCheck.error });
+      }
+
+      const nextTrusted = appendTrustedDevice(user, deviceId);
+      user = await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          emailVerified: true,
+          canonicalEmail: user.canonicalEmail || canonicalizeEmail(user.email),
+          ...(nextTrusted ? { trustedDevices: nextTrusted } : {}),
+        },
+        include: { branch: true, permissions: true },
+      });
+    } else if (deviceId && !hasTrustedDevice(user, deviceId)) {
+      const nextTrusted = appendTrustedDevice(user, deviceId);
+      user = await prisma.user.update({
+        where: { id: user.id },
+        data: { trustedDevices: nextTrusted },
+        include: { branch: true, permissions: true },
+      });
+    }
+
     const userCompany = await getUserCompany(user);
-    res.json({
-      id: user.id,
-      username: user.username,
-      fullName: user.fullName,
-      email: user.email,
-      role: user.role,
-      branch: user.branch,
-      permissions: user.permissions,
-      authProvider: user.authProvider || 'email',
-      isLicensed: Boolean(user.isLicensed || user.role === 'SuperAdmin'),
-      licenseType: user.licenseType || (user.isLicensed ? 'Commercial' : 'Trial'),
-      createdAt: user.createdAt,
-      avatarUrl: user.avatarUrl,
-      company: userCompany,
-    });
+    res.json(buildAuthResponse(user, userCompany));
   } catch (err) {
     console.error('Error in user login:', err);
-    res.status(500).json({ error: 'Login failed on server' });
+    res.status(500).json({ error: err.message || 'Login failed on server' });
   }
 });
 
-// POST /api/users/google-login - One-click persistent Google authentication
+// POST /api/users/google-login - Strictly Gmail-OTP-verified persistent Google auth (1 account per Gmail)
 router.post('/google-login', async (req, res) => {
   try {
-    const { email, fullName, googleId, avatarUrl } = req.body;
-    if (!email) {
-      return res.status(400).json({ error: 'Google email is required' });
+    const { email, fullName, avatarUrl, otpCode, deviceId } = req.body;
+    if (!email || !String(email).includes('@')) {
+      return res.status(400).json({ error: 'A valid Gmail address is required' });
     }
 
     const cleanEmail = String(email).toLowerCase().trim();
-    let user = await prisma.user.findFirst({
-      where: { email: cleanEmail },
-      include: { branch: true, permissions: true },
+    const canonEmail = canonicalizeEmail(cleanEmail);
+    let user = await findUserByEmailOrCanonical(cleanEmail, { branch: true, permissions: true });
+
+    // ALWAYS require Gmail OTP verification via Resend before authenticating or registering via Google modal
+    const targetOtpEmail = user?.email || cleanEmail;
+    if (!otpCode || !String(otpCode).trim()) {
+      await createAndSendOtp({
+        email: targetOtpEmail,
+        purpose: 'google_verify',
+        fullName: user?.fullName || (fullName ? String(fullName).trim() : ''),
+        enforceCooldown: false,
+      });
+      return res.json({
+        requiresVerification: true,
+        purpose: 'google_verify',
+        existingAccount: Boolean(user),
+        email: targetOtpEmail,
+        message: user
+          ? `Account already exists for this Gmail. Verification OTP sent to ${targetOtpEmail} to sign in to your existing account.`
+          : `Verification OTP sent to ${targetOtpEmail}. Enter the 6-digit code to verify your Gmail and create your account.`,
+      });
+    }
+
+    const otpCheck = await verifyOtpCode({
+      email: targetOtpEmail,
+      purpose: 'google_verify',
+      otpCode: String(otpCode).trim(),
     });
+    if (!otpCheck.valid) {
+      return res.status(400).json({ error: otpCheck.error });
+    }
 
     if (!user) {
       let cleanUsername = cleanEmail.split('@')[0].replace(/[^a-z0-9_]/g, '');
+      if (!cleanUsername) cleanUsername = 'user_' + Math.floor(1000 + Math.random() * 9000);
       const existingUsername = await prisma.user.findUnique({ where: { username: cleanUsername } });
       if (existingUsername) {
         cleanUsername = `${cleanUsername}_${Math.floor(100 + Math.random() * 900)}`;
@@ -405,10 +782,13 @@ router.post('/google-login', async (req, res) => {
         data: {
           fullName: fullName ? fullName.trim() : cleanEmail.split('@')[0],
           email: cleanEmail,
+          canonicalEmail: canonEmail,
           username: cleanUsername,
-          password: 'google_oauth_' + Math.random().toString(36).substring(2),
+          password: hashPassword('google_oauth_' + crypto.randomBytes(16).toString('hex')),
           role: 'Admin',
           authProvider: 'google',
+          emailVerified: true,
+          trustedDevices: deviceId ? appendTrustedDevice(null, deviceId) : null,
           avatarUrl: avatarUrl || null,
           isActive: true,
           permissions: {
@@ -425,8 +805,8 @@ router.post('/google-login', async (req, res) => {
       try {
         await prisma.vendor.create({
           data: {
-            vendorNo: Math.floor(1000 + Math.random() * 8999),
-            name: 'Direct Supplier (Main)',
+            vendorNo: 1,
+            name: 'General Vendor',
             area: 'Wholesale Market',
             contactNo: 'N/A',
             userId: user.id,
@@ -434,8 +814,8 @@ router.post('/google-login', async (req, res) => {
         });
         await prisma.customer.create({
           data: {
-            accountNo: Math.floor(1000 + Math.random() * 8999),
-            name: 'Walk-in Customer',
+            accountNo: 1,
+            name: 'Counter Sale',
             address: 'Store Counter',
             contactNo: 'N/A',
             customerType: 'Retailer',
@@ -457,142 +837,150 @@ router.post('/google-login', async (req, res) => {
             defaultTaxRate: 0.0,
           },
         });
-      } catch (e) { }
+      } catch (e) {}
     } else {
-      if (avatarUrl && user.avatarUrl !== avatarUrl) {
-        user = await prisma.user.update({
-          where: { id: user.id },
-          data: { avatarUrl },
-          include: { branch: true, permissions: true },
-        });
+      if (!user.isActive) {
+        return res.status(403).json({ error: 'Account disabled. Please contact administrator.' });
       }
+      const nextTrusted = appendTrustedDevice(user, deviceId);
+      user = await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          emailVerified: true,
+          canonicalEmail: user.canonicalEmail || canonEmail,
+          ...(avatarUrl && user.avatarUrl !== avatarUrl ? { avatarUrl } : {}),
+          ...(nextTrusted ? { trustedDevices: nextTrusted } : {}),
+        },
+        include: { branch: true, permissions: true },
+      });
     }
 
     const userCompany = await getUserCompany(user);
-    res.json({
-      id: user.id,
-      username: user.username,
-      fullName: user.fullName,
-      email: user.email,
-      role: user.role,
-      branch: user.branch,
-      permissions: user.permissions,
-      authProvider: user.authProvider || 'google',
-      avatarUrl: user.avatarUrl,
-      company: userCompany,
-    });
+    res.json(buildAuthResponse(user, userCompany));
   } catch (err) {
     console.error('Error in Google login:', err);
-    res.status(500).json({ error: 'Google authentication failed' });
+    if (err.code === 'P2002') {
+      return res.status(400).json({ error: 'An account with this Gmail already exists. Please sign in.' });
+    }
+    res.status(500).json({ error: err.message || 'Google authentication failed' });
   }
 });
 
-// POST /api/users/forgot-password - Generate password reset OTP code
+// POST /api/users/forgot-password - Generate & send real-time password reset OTP email via Resend
 router.post('/forgot-password', async (req, res) => {
   try {
     const { email } = req.body;
-    if (!email) {
-      return res.status(400).json({ error: 'Email address is required' });
+    if (!email || !String(email).trim()) {
+      return res.status(400).json({ error: 'Email address or username is required' });
     }
 
-    const cleanEmail = String(email).toLowerCase().trim();
-    const user = await prisma.user.findFirst({
-      where: {
-        OR: [
-          { email: cleanEmail },
-          { username: cleanEmail },
-        ],
-      },
-    });
+    const cleanInput = String(email).toLowerCase().trim();
+    let user = await findUserByEmailOrCanonical(cleanInput);
+    if (!user) {
+      user = await prisma.user.findFirst({ where: { username: cleanInput } });
+    }
 
     if (!user) {
       return res.status(404).json({ error: 'No account registered with this email or username.' });
     }
 
-    const resetCode = Math.floor(100000 + Math.random() * 900000).toString();
-    const resetExpires = new Date(Date.now() + 15 * 60 * 1000);
+    const targetEmail = user.email || cleanInput;
+    if (!targetEmail || !targetEmail.includes('@')) {
+      return res.status(400).json({ error: 'This account does not have a valid email address for OTP delivery.' });
+    }
 
+    const otpRes = await createAndSendOtp({
+      email: targetEmail,
+      purpose: 'forgot_password',
+      fullName: user.fullName || '',
+      enforceCooldown: false,
+    });
+
+    const resetExpires = new Date(Date.now() + 15 * 60 * 1000);
     await prisma.user.update({
       where: { id: user.id },
       data: {
-        resetToken: resetCode,
+        resetToken: otpRes.code,
         resetTokenExpires: resetExpires,
       },
     });
 
     res.json({
       success: true,
-      message: 'Password reset verification code generated.',
-      email: user.email || cleanEmail,
-      code: resetCode,
+      message: `Password reset OTP sent to ${targetEmail}. Please check your Gmail inbox.`,
+      email: targetEmail,
     });
   } catch (err) {
     console.error('Error in forgot-password:', err);
-    res.status(500).json({ error: 'Failed to process password reset request' });
+    res.status(500).json({ error: err.message || 'Failed to send password reset email' });
   }
 });
 
 // POST /api/users/reset-password - Verify OTP and update password
 router.post('/reset-password', async (req, res) => {
   try {
-    const { email, code, newPassword } = req.body;
+    const { email, code, newPassword, deviceId } = req.body;
     if (!email || !code || !newPassword) {
       return res.status(400).json({ error: 'Email, Verification Code, and New Password are required.' });
     }
 
-    const cleanEmail = String(email).toLowerCase().trim();
+    const cleanInput = String(email).toLowerCase().trim();
     const cleanCode = String(code).trim();
     const cleanPassword = String(newPassword).trim();
 
-    if (cleanPassword.length < 4) {
-      return res.status(400).json({ error: 'New password must be at least 4 characters.' });
+    const pwdErr = validateStrongPassword(cleanPassword);
+    if (pwdErr) {
+      return res.status(400).json({ error: pwdErr });
     }
 
-    const user = await prisma.user.findFirst({
-      where: {
-        OR: [
-          { email: cleanEmail },
-          { username: cleanEmail },
-        ],
-      },
-    });
+    let user = await findUserByEmailOrCanonical(cleanInput);
+    if (!user) {
+      user = await prisma.user.findFirst({ where: { username: cleanInput } });
+    }
 
     if (!user) {
       return res.status(404).json({ error: 'User account not found.' });
     }
 
-    if (!user.resetToken || user.resetToken.trim() !== cleanCode) {
-      return res.status(400).json({ error: 'Invalid verification code. Please check and try again.' });
+    const otpEmail = user.email || cleanInput;
+    let verified = false;
+    if (user.resetToken && user.resetToken.trim() === cleanCode) {
+      if (user.resetTokenExpires && new Date(user.resetTokenExpires) < new Date()) {
+        return res.status(400).json({ error: 'Verification code has expired. Please click Resend Code.' });
+      }
+      verified = true;
+    } else if (otpEmail.includes('@')) {
+      const otpCheck = await verifyOtpCode({ email: otpEmail, purpose: 'forgot_password', otpCode: cleanCode });
+      if (otpCheck.valid) verified = true;
     }
 
-    if (user.resetTokenExpires && new Date(user.resetTokenExpires) < new Date()) {
-      return res.status(400).json({ error: 'Verification code has expired. Please request a new code.' });
+    if (!verified) {
+      return res.status(400).json({ error: 'Invalid verification code. Please check your Gmail and try again.' });
     }
 
+    const nextTrusted = appendTrustedDevice(user, deviceId);
     const updatedUser = await prisma.user.update({
       where: { id: user.id },
       data: {
-        password: cleanPassword,
+        password: hashPassword(cleanPassword),
         resetToken: null,
         resetTokenExpires: null,
+        emailVerified: true,
+        canonicalEmail: user.canonicalEmail || (user.email ? canonicalizeEmail(user.email) : null),
+        ...(nextTrusted ? { trustedDevices: nextTrusted } : {}),
       },
       include: { branch: true, permissions: true },
     });
 
+    const userCompany = await getUserCompany(updatedUser);
     res.json({
       success: true,
-      message: 'Password reset successfully! You can now log in with your new password.',
-      user: {
-        id: updatedUser.id,
-        username: updatedUser.username,
-        fullName: updatedUser.fullName,
-        email: updatedUser.email,
-        role: updatedUser.role,
-      },
+      message: 'Password reset successfully! Signing you in...',
+      user: buildAuthResponse(updatedUser, userCompany),
     });
   } catch (err) {
     console.error('Error in reset-password:', err);
-    res.status(500).json({ error: 'Failed to reset password' });
+    res.status(500).json({ error: err.message || 'Failed to reset password' });
   }
 });
 
@@ -606,8 +994,8 @@ router.post('/change-password', async (req, res) => {
       return res.status(400).json({ error: 'Current Password and New Password are required.' });
     }
 
-    if (String(newPassword).trim().length < 4) {
-      return res.status(400).json({ error: 'New password must be at least 4 characters.' });
+    if (String(newPassword).trim().length < 6) {
+      return res.status(400).json({ error: 'New password must be at least 6 characters.' });
     }
 
     const user = await prisma.user.findUnique({ where: { id: targetUserId } });
@@ -615,13 +1003,13 @@ router.post('/change-password', async (req, res) => {
       return res.status(404).json({ error: 'User account not found.' });
     }
 
-    if (user.password.trim() !== String(currentPassword).trim()) {
+    if (!verifyPassword(String(currentPassword).trim(), user.password.trim())) {
       return res.status(401).json({ error: 'Current password does not match.' });
     }
 
     await prisma.user.update({
       where: { id: user.id },
-      data: { password: String(newPassword).trim() },
+      data: { password: hashPassword(String(newPassword).trim()) },
     });
 
     res.json({ success: true, message: 'Password changed successfully!' });
@@ -660,10 +1048,17 @@ router.get('/:id/permissions', async (req, res) => {
       });
     }
 
+    const licState = isLicenseActive(user);
+    const activeLicensed = licState.active;
     const payload = {
       id: user.id,
       role: user.role,
       isActive: user.isActive,
+      isLicensed: activeLicensed,
+      licenseExpired: licState.expired,
+      licenseType: user.licenseType || (activeLicensed ? 'Commercial' : 'Trial'),
+      licenseExpiresAt: user.licenseExpiresAt || null,
+      packagePolicy: getPackagePolicy(activeLicensed ? user.licenseType : 'Trial'),
       permissions: user.permissions,
     };
     permissionsCache.set(id, { data: payload, expires: Date.now() + 60 * 1000 }); // 60s cache
@@ -693,6 +1088,36 @@ router.post('/', async (req, res) => {
       return res.status(400).json({ error: 'Username and Full Name are required' });
     }
 
+    // Enforce Single-User Package Limit (Package 1: Rs. 2,500/yr & Package 2: Rs. 4,000/yr)
+    const creatorUserId = req.headers['x-user-id'] || req.body?.ownerUserId;
+    if (creatorUserId) {
+      const owner = await prisma.user.findUnique({
+        where: { id: String(creatorUserId) },
+        select: { id: true, role: true, isLicensed: true, licenseType: true, licenseExpiresAt: true },
+      });
+      const licState = isLicenseActive(owner);
+      if (owner && licState.active && owner.role !== 'SuperAdmin') {
+        const policy = getPackagePolicy(owner.licenseType);
+        if (policy.maxUsers <= 1) {
+          return res.status(403).json({
+            error: `Your current package (${policy.name}) allows only 1 user. Upgrade to the Full Access Package (Rs. 8,000/year) to add more users.`,
+            upgradeRequired: true,
+          });
+        }
+      }
+    }
+
+    let cleanStaffEmail = null;
+    let canonStaffEmail = null;
+    if (email && String(email).trim()) {
+      cleanStaffEmail = String(email).toLowerCase().trim();
+      canonStaffEmail = canonicalizeEmail(cleanStaffEmail);
+      const dupEmail = await findUserByEmailOrCanonical(cleanStaffEmail);
+      if (dupEmail) {
+        return res.status(400).json({ error: 'An account with this Gmail/email already exists. Only one account is allowed per email.' });
+      }
+    }
+
     const assignedRole = SYSTEM_ROLES.includes(role) ? role : 'Salesman';
     const isFullAccess = assignedRole === 'Admin' || assignedRole === 'Manager';
 
@@ -700,8 +1125,9 @@ router.post('/', async (req, res) => {
       data: {
         username: username.toLowerCase().trim(),
         fullName,
-        email,
-        password: password || '123456',
+        email: cleanStaffEmail,
+        canonicalEmail: canonStaffEmail,
+        password: password ? hashPassword(String(password).trim()) : hashPassword('123456'),
         role: assignedRole,
         branchId: branchId || null,
         salary: salary !== undefined && salary !== '' ? parseFloat(salary) : 0.0,
@@ -744,12 +1170,29 @@ router.put('/:id', async (req, res) => {
     const { id } = req.params;
     const { fullName, email, password, role, branchId, salary, joiningDate, commissionRate, overtimeRate, isActive } = req.body;
 
+    let cleanEmail = undefined;
+    let canonEmail = undefined;
+    if (email !== undefined) {
+      if (email && String(email).trim()) {
+        cleanEmail = String(email).toLowerCase().trim();
+        canonEmail = canonicalizeEmail(cleanEmail);
+        const dup = await findUserByEmailOrCanonical(cleanEmail);
+        if (dup && dup.id !== id) {
+          return res.status(400).json({ error: 'This Gmail/email is already registered to another account.' });
+        }
+      } else {
+        cleanEmail = null;
+        canonEmail = null;
+      }
+    }
+
     const updated = await prisma.user.update({
       where: { id },
       data: {
         fullName,
-        email,
-        password: password ? password : undefined,
+        email: cleanEmail,
+        canonicalEmail: canonEmail,
+        password: password && String(password).trim() ? hashPassword(String(password).trim()) : undefined,
         role: SYSTEM_ROLES.includes(role) ? role : undefined,
         branchId: branchId || null,
         salary: salary !== undefined ? parseFloat(salary) : undefined,
@@ -764,9 +1207,17 @@ router.put('/:id', async (req, res) => {
       },
     });
 
+    permissionsCache.delete(id);
+    if (req.app?.locals?.invalidateTenantUser) {
+      req.app.locals.invalidateTenantUser(id);
+    }
+
     res.json(updated);
   } catch (err) {
     console.error('Error updating user:', err);
+    if (err.code === 'P2002') {
+      return res.status(400).json({ error: 'Email or username already exists.' });
+    }
     res.status(500).json({ error: 'Failed to update user' });
   }
 });
@@ -1041,7 +1492,7 @@ router.delete('/:id', async (req, res) => {
 });
 
 
-// GET /api/users/trial-status - Authoritative server-verified trial countdown
+// GET /api/users/trial-status - Authoritative server-verified trial & annual package countdown
 router.get('/trial-status', async (req, res) => {
   try {
     const userId = req.headers['x-user-id'] || req.query.userId;
@@ -1050,34 +1501,59 @@ router.get('/trial-status', async (req, res) => {
     }
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, fullName: true, email: true, role: true, isLicensed: true, licenseKey: true, licenseType: true, createdAt: true }
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        role: true,
+        isLicensed: true,
+        licenseKey: true,
+        licenseType: true,
+        licenseActivatedAt: true,
+        licenseExpiresAt: true,
+        createdAt: true,
+      },
     });
     if (!user) {
       return res.status(404).json({ error: 'User not found' });
     }
     const now = Date.now();
     const createdMs = new Date(user.createdAt).getTime();
-    const elapsedDays = Math.floor((now - createdMs) / (1000 * 60 * 60 * 24));
-    const isLicensed = Boolean(user.isLicensed || user.role === 'SuperAdmin');
-    const daysRemaining = isLicensed ? 999 : Math.max(0, 30 - elapsedDays);
-    const isExpired = !isLicensed && elapsedDays >= 30;
+    const MS_PER_DAY = 1000 * 60 * 60 * 24;
+    const trialDurationMs = 30 * MS_PER_DAY;
+    const expiresAtMs = createdMs + trialDurationMs;
+    const msRemaining = Math.max(0, expiresAtMs - now);
+
+    const licState = isLicenseActive(user);
+    const isLicensed = licState.active;
+    const daysRemaining = isLicensed
+      ? (user.licenseExpiresAt ? Math.max(0, Math.ceil((new Date(user.licenseExpiresAt).getTime() - now) / MS_PER_DAY)) : 365)
+      : Math.max(0, Math.ceil(msRemaining / MS_PER_DAY));
+    const elapsedDays = isLicensed ? 0 : Math.min(30, Math.max(0, 30 - daysRemaining));
+    const isExpired = !isLicensed && (licState.expired || msRemaining <= 0);
 
     return res.json({
       userId: user.id,
-      serverTime: new Date().toISOString(),
+      serverTime: new Date(now).toISOString(),
       createdAt: user.createdAt,
+      expiresAt: user.licenseExpiresAt ? new Date(user.licenseExpiresAt).toISOString() : new Date(expiresAtMs).toISOString(),
       elapsedDays,
       daysRemaining,
       isExpired,
       isLicensed,
-      licenseType: user.licenseType || (isLicensed ? 'Commercial' : 'Trial')
+      licenseExpired: licState.expired,
+      licenseType: user.licenseType || (isLicensed ? 'Commercial' : 'Trial'),
+      licenseActivatedAt: user.licenseActivatedAt || null,
+      licenseExpiresAt: user.licenseExpiresAt || null,
+      packagePolicy: getPackagePolicy(isLicensed ? user.licenseType : 'Trial'),
+      packages: PACKAGE_PLANS,
     });
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
 });
 
-// POST /api/users/license/activate - Cryptographically authenticate and activate commercial license
+// POST /api/users/license/activate - Cryptographically authenticate and activate annual commercial license
 router.post('/license/activate', async (req, res) => {
   try {
     const { licenseKey, userId } = req.body;
@@ -1101,25 +1577,42 @@ router.post('/license/activate', async (req, res) => {
     }
 
     const cleanKey = licenseKey.trim().toUpperCase();
+    const now = new Date();
+    const annualExpiry = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000);
+    const resolvedTier = verification.tier || 'FULL';
+
     const updated = await prisma.user.update({
       where: { id: targetUserId },
       data: {
         isLicensed: true,
         licenseKey: cleanKey,
-        licenseType: verification.tier || 'LIFETIME'
-      }
+        licenseType: resolvedTier,
+        licenseActivatedAt: now,
+        licenseExpiresAt: annualExpiry,
+      },
     });
 
+    permissionsCache.delete(targetUserId);
+    if (req.app?.locals?.invalidateTenantUser) {
+      req.app.locals.invalidateTenantUser(targetUserId);
+    }
+
+    const policy = getPackagePolicy(updated.licenseType);
     return res.json({
       success: true,
-      message: 'License Key verified and activated successfully! Full lifetime access unlocked.',
+      message: `${policy.name} activated for 1 year (valid until ${annualExpiry.toLocaleDateString()})!`,
       user: {
         id: updated.id,
         username: updated.username,
         email: updated.email,
+        createdAt: updated.createdAt,
         isLicensed: true,
-        licenseType: updated.licenseType
-      }
+        licenseExpired: false,
+        licenseType: updated.licenseType,
+        licenseActivatedAt: updated.licenseActivatedAt,
+        licenseExpiresAt: updated.licenseExpiresAt,
+        packagePolicy: policy,
+      },
     });
   } catch (err) {
     return res.status(500).json({ error: err.message });

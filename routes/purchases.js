@@ -354,15 +354,22 @@ router.post('/', async (req, res, next) => {
 
     // 4. Ensure Products exist for each line item
     const purchaseItemsData = [];
+    const prodTenantWhere = currentTenantUserId ? { userId: currentTenantUserId } : {};
     for (const item of items) {
       let prod = null;
-      const codeStr = String(item.code || item.productCode || '1');
+      const codeStr = String(item.code || item.productCode || '1').trim();
 
       if (item.productId) {
-        prod = await prisma.product.findUnique({ where: { id: item.productId } });
+        const byId = await prisma.product.findUnique({ where: { id: item.productId } });
+        if (byId && (!currentTenantUserId || !byId.userId || byId.userId === currentTenantUserId)) {
+          prod = byId;
+        }
+      }
+      if (!prod && item.name) {
+        prod = await prisma.product.findFirst({ where: { name: item.name, ...prodTenantWhere } });
       }
       if (!prod && codeStr) {
-        prod = await prisma.product.findFirst({ where: { productCode: codeStr } });
+        prod = await prisma.product.findFirst({ where: { productCode: codeStr, ...prodTenantWhere } });
       }
       const itemQty = parseInt(item.qty1 || item.quantity || '1', 10);
       const itemBon = parseInt(item.bon || item.bonus || '0', 10);
@@ -388,6 +395,7 @@ router.post('/', async (req, res, next) => {
         // Create product if missing
         prod = await prisma.product.create({
           data: {
+            userId: currentTenantUserId,
             productCode: codeStr,
             name: item.name || `Medicine ${codeStr}`,
             vendorId: targetVendorId,

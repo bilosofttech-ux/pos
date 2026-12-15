@@ -123,12 +123,13 @@ router.get('/summary', async (req, res) => {
     const userRole = req.headers['x-user-role'];
     const isTenant = userId && userRole !== 'SuperAdmin';
 
-    const [invoices, purchases, transactions, customers, vendors] = await Promise.all([
+    const [invoices, purchases, transactions, customers, vendors, linkedBanks] = await Promise.all([
       prisma.invoice.findMany({ where: isTenant ? { userId } : {} }),
       prisma.purchase.findMany({ where: isTenant ? { userId } : {} }),
       prisma.accountTransaction.findMany({ where: isTenant ? { userId } : {} }),
       prisma.customer.findMany({ where: isTenant ? { OR: [{ userId }, { accountNo: 1 }] } : {} }),
       prisma.vendor.findMany({ where: isTenant ? { OR: [{ userId }, { vendorNo: 1 }] } : {} }),
+      prisma.bankAccount.findMany({ where: { isActive: true, ...(isTenant ? { userId } : {}) } }).catch(() => []),
     ]);
 
     let totalSalesRevenue = 0;
@@ -284,8 +285,11 @@ router.get('/summary', async (req, res) => {
     // Physical Cash in Hand in Till / Register = Cash Collected + Cash Investment - Cash Supplier Payments - Cash Expenses - Cash Drawings/Profit
     const cashInHand = Math.max(0, (totalCashReceived + totalCashOwnerInvestment) - totalCashSupplierPayments - totalCashExpenses - totalCashOwnerDrawings);
 
-    // Bank Account Liquidity = Bank Received + Bank Investment - Bank Supplier Payments - Bank Expenses - Bank Drawings/Profit
-    const bankBalance = (totalBankReceived + totalBankOwnerInvestment) - totalBankSupplierPayments - totalBankExpenses - totalBankOwnerDrawings;
+    // Linked Bank Opening Balances
+    const totalBankOpening = (linkedBanks || []).reduce((sum, b) => sum + (Number(b.openingBalance) || 0), 0);
+
+    // Bank Account Liquidity = Bank Opening + Bank Received + Bank Investment - Bank Supplier Payments - Bank Expenses - Bank Drawings/Profit
+    const bankBalance = (totalBankOpening + totalBankReceived + totalBankOwnerInvestment) - totalBankSupplierPayments - totalBankExpenses - totalBankOwnerDrawings;
 
     // Core Shop Capital = Total Investments - Capital Withdrawals (Profit payouts do NOT disturb core shop capital!)
     const netOwnerCapital = totalOwnerInvestment - totalCapitalWithdrawals;
@@ -301,6 +305,8 @@ router.get('/summary', async (req, res) => {
       totalPayables,
       cashInHand,
       bankBalance,
+      totalBankOpening,
+      linkedBanksCount: (linkedBanks || []).length,
       totalOwnerInvestment,
       totalCapitalWithdrawals,
       totalProfitWithdrawals,
@@ -1025,8 +1031,11 @@ router.post(['/voucher', '/transactions'], async (req, res) => {
       transactionType === 'ProfitWithdrawal' ||
       transactionType === 'CapitalWithdrawal'
     ) {
-      const allTx = await prisma.accountTransaction.findMany({ where: tenantUserId ? { userId: tenantUserId } : {} });
-      let totalBankIn = 0;
+      const [allTx, activeBanks] = await Promise.all([
+        prisma.accountTransaction.findMany({ where: tenantUserId ? { userId: tenantUserId } : {} }),
+        prisma.bankAccount.findMany({ where: { isActive: true, ...(tenantUserId ? { userId: tenantUserId } : {}) } }).catch(() => []),
+      ]);
+      let totalBankIn = (activeBanks || []).reduce((s, b) => s + (Number(b.openingBalance) || 0), 0);
       let totalBankOut = 0;
       let totalCashIn = 0;
       let totalCashOut = 0;
@@ -1202,6 +1211,113 @@ router.delete('/vouchers/:id', async (req, res) => {
   } catch (err) {
     console.error('Error deleting voucher:', err);
     res.status(500).json({ error: err.message || 'Failed to delete voucher' });
+  }
+});
+
+// ─────────────────────────────────────────────
+// 9. LINKED BANK ACCOUNTS CRUD (/api/accounts/banks)
+// ─────────────────────────────────────────────
+router.get('/banks', async (req, res) => {
+  try {
+    const userId = req.headers['x-user-id'] || req.query.userId;
+    const userRole = req.headers['x-user-role'];
+    const isTenant = userId && userRole !== 'SuperAdmin';
+    const banks = await prisma.bankAccount.findMany({
+      where: isTenant ? { userId: String(userId), isActive: true } : { isActive: true },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
+    });
+    res.json(banks);
+  } catch (err) {
+    console.error('Error fetching linked bank accounts:', err);
+    res.status(500).json({ error: 'Failed to fetch linked bank accounts' });
+  }
+});
+
+router.post('/banks', async (req, res) => {
+  try {
+    const userId = req.headers['x-user-id'] || req.body?.userId || null;
+    const { bankName, accountTitle, accountNumber, iban, branchCode, accountType, openingBalance, isDefault } = req.body;
+
+    if (!bankName || !accountTitle || !accountNumber) {
+      return res.status(400).json({ error: 'Bank Name, Account Title, and Account Number are required.' });
+    }
+
+    if (isDefault && userId) {
+      await prisma.bankAccount.updateMany({
+        where: { userId: String(userId) },
+        data: { isDefault: false },
+      });
+    }
+
+    const bank = await prisma.bankAccount.create({
+      data: {
+        userId: userId ? String(userId) : null,
+        bankName: String(bankName).trim(),
+        accountTitle: String(accountTitle).trim(),
+        accountNumber: String(accountNumber).trim(),
+        iban: iban ? String(iban).trim() : null,
+        branchCode: branchCode ? String(branchCode).trim() : null,
+        accountType: accountType || 'Bank',
+        openingBalance: parseFloat(openingBalance || 0) || 0,
+        isDefault: Boolean(isDefault),
+        isActive: true,
+      },
+    });
+
+    res.status(201).json(bank);
+  } catch (err) {
+    console.error('Error linking bank account:', err);
+    res.status(500).json({ error: err.message || 'Failed to link bank account' });
+  }
+});
+
+router.put('/banks/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const existing = await prisma.bankAccount.findUnique({ where: { id } });
+    if (!existing) return res.status(404).json({ error: 'Linked bank account not found' });
+
+    const { bankName, accountTitle, accountNumber, iban, branchCode, accountType, openingBalance, isDefault } = req.body;
+
+    if (isDefault && existing.userId) {
+      await prisma.bankAccount.updateMany({
+        where: { userId: existing.userId },
+        data: { isDefault: false },
+      });
+    }
+
+    const updated = await prisma.bankAccount.update({
+      where: { id },
+      data: {
+        bankName: bankName !== undefined ? String(bankName).trim() : existing.bankName,
+        accountTitle: accountTitle !== undefined ? String(accountTitle).trim() : existing.accountTitle,
+        accountNumber: accountNumber !== undefined ? String(accountNumber).trim() : existing.accountNumber,
+        iban: iban !== undefined ? (iban ? String(iban).trim() : null) : existing.iban,
+        branchCode: branchCode !== undefined ? (branchCode ? String(branchCode).trim() : null) : existing.branchCode,
+        accountType: accountType || existing.accountType,
+        openingBalance: openingBalance !== undefined ? (parseFloat(openingBalance) || 0) : existing.openingBalance,
+        isDefault: isDefault !== undefined ? Boolean(isDefault) : existing.isDefault,
+      },
+    });
+
+    res.json(updated);
+  } catch (err) {
+    console.error('Error updating linked bank account:', err);
+    res.status(500).json({ error: 'Failed to update linked bank account' });
+  }
+});
+
+router.delete('/banks/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    await prisma.bankAccount.update({
+      where: { id },
+      data: { isActive: false },
+    });
+    res.json({ success: true, message: 'Linked bank account removed.' });
+  } catch (err) {
+    console.error('Error removing linked bank account:', err);
+    res.status(500).json({ error: 'Failed to remove linked bank account' });
   }
 });
 

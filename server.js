@@ -7,6 +7,7 @@ const dotenv = require('dotenv');
 dotenv.config({ path: path.join(__dirname, '.env') });
 dotenv.config();
 const prisma = require('./lib/prisma');
+const { getPackagePolicy, isLicenseActive } = require('./lib/license');
 try { require('./db'); } catch (e) {}
 
 const serverPort = process.env.PORT || 5000;
@@ -31,6 +32,12 @@ app.get(['/health', '/api/health'], async (req, res) => {
 // Anti-Tamper 30-Day Free Trial & Commercial License Enforcement Middleware (With in-memory cache to prevent connection pool exhaustion)
 const tenantUserCache = new Map();
 
+app.locals.invalidateTenantUser = (userId) => {
+  if (userId) tenantUserCache.delete(String(userId));
+};
+
+const TRIAL_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
+
 const checkTrialAndLicenseMiddleware = async (req, res, next) => {
   const reqPath = req.path || '';
   if (
@@ -38,6 +45,9 @@ const checkTrialAndLicenseMiddleware = async (req, res, next) => {
     reqPath === '/api/health' ||
     reqPath.startsWith('/users/login') ||
     reqPath.startsWith('/users/register') ||
+    reqPath.startsWith('/users/send-signup-otp') ||
+    reqPath.startsWith('/users/verify-signup-otp') ||
+    reqPath.startsWith('/users/resend-otp') ||
     reqPath.startsWith('/users/google-login') ||
     reqPath.startsWith('/users/forgot-password') ||
     reqPath.startsWith('/users/reset-password') ||
@@ -61,11 +71,11 @@ const checkTrialAndLicenseMiddleware = async (req, res, next) => {
     } else {
       tenantUser = await prisma.user.findUnique({
         where: { id: String(tenantUserId) },
-        select: { id: true, role: true, isLicensed: true, createdAt: true, licenseType: true },
+        select: { id: true, role: true, isLicensed: true, createdAt: true, licenseType: true, licenseExpiresAt: true },
       });
       tenantUserCache.set(String(tenantUserId), {
         user: tenantUser,
-        expires: Date.now() + 5 * 60 * 1000, // 5 min TTL
+        expires: Date.now() + 2 * 60 * 1000, // 2 min TTL
       });
     }
 
@@ -73,20 +83,48 @@ const checkTrialAndLicenseMiddleware = async (req, res, next) => {
       return next();
     }
 
-    if (tenantUser.isLicensed || tenantUser.role === 'SuperAdmin') {
+    if (tenantUser.role === 'SuperAdmin') {
+      return next();
+    }
+
+    const licState = isLicenseActive(tenantUser);
+    if (licState.active) {
+      const policy = getPackagePolicy(tenantUser.licenseType);
+      if (policy.code === 'BASIC') {
+        const restrictedBasic = ['/accounts', '/expenses', '/hr', '/assets', '/claims', '/inventory', '/sales', '/invoices/profit-summary'];
+        if (restrictedBasic.some((p) => reqPath.startsWith(p))) {
+          return res.status(403).json({
+            error: `Module restricted on ${policy.name} (Rs. 2,500/year). Upgrade to Business ERP (Rs. 4,000/year) or Full Access (Rs. 8,000/year).`,
+            upgradeRequired: true,
+            packageCode: policy.code,
+          });
+        }
+      } else if (policy.code === 'GROWTH') {
+        const restrictedGrowth = ['/accounts', '/expenses', '/hr', '/assets', '/claims'];
+        if (restrictedGrowth.some((p) => reqPath.startsWith(p))) {
+          return res.status(403).json({
+            error: `Module restricted on ${policy.name} (Rs. 4,000/year). Upgrade to Full Access Package (Rs. 8,000/year).`,
+            upgradeRequired: true,
+            packageCode: policy.code,
+          });
+        }
+      }
       return next();
     }
 
     const now = Date.now();
     const createdMs = new Date(tenantUser.createdAt).getTime();
-    const elapsedDays = Math.floor((now - createdMs) / (1000 * 60 * 60 * 24));
+    const elapsedMs = Math.max(0, now - createdMs);
 
-    if (elapsedDays >= 30) {
+    if (licState.expired || elapsedMs >= TRIAL_DURATION_MS) {
       return res.status(403).json({
-        error: 'Trial Expired',
+        error: licState.expired ? 'Annual License Expired' : 'Trial Expired',
         trialExpired: true,
+        licenseExpired: licState.expired,
         daysRemaining: 0,
-        message: 'Your 30-day free trial has expired. Access to POS & ERP modules is locked. Please activate a commercial license to continue.',
+        message: licState.expired
+          ? 'Your annual software subscription has expired. Please renew your license to continue.'
+          : 'Your 30-day free trial has expired. Access to POS & ERP modules is locked. Please activate a commercial license to continue.',
       });
     }
 
@@ -134,8 +172,42 @@ app.use('/api/orders', require('./routes/orders'));
 // Phase 14 Route: Offline-First Mobile & Tablet Database Synchronization
 app.use('/api/sync', require('./routes/sync'));
 
-// Desktop App Installer & Portable Offline Downloads (100% Offline Mode)
-app.get('/api/download/desktop-app', (req, res) => {
+// Require commercial license before allowing offline desktop app download
+const requireLicensedForDownload = async (req, res, next) => {
+  const userId = req.headers['x-user-id'] || req.query.userId;
+  if (!userId) {
+    return res.status(403).json({
+      error: 'Commercial license required to download the offline desktop version.',
+      licenseRequired: true,
+    });
+  }
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: String(userId) },
+      select: { id: true, role: true, isLicensed: true, licenseType: true, licenseExpiresAt: true },
+    });
+    const licState = isLicenseActive(user);
+    const policy = getPackagePolicy(user?.licenseType);
+    if (!user || (!licState.active && user.role !== 'SuperAdmin')) {
+      return res.status(403).json({
+        error: 'Offline desktop app download is only available after purchasing an active commercial license.',
+        licenseRequired: true,
+      });
+    }
+    if (user.role !== 'SuperAdmin' && policy.code !== 'FULL') {
+      return res.status(403).json({
+        error: 'Offline desktop app download requires the Full Access Package (Rs. 8,000/year).',
+        upgradeRequired: true,
+      });
+    }
+    return next();
+  } catch (err) {
+    return res.status(500).json({ error: 'Unable to verify license status for download.' });
+  }
+};
+
+// Desktop App Installer & Portable Offline Downloads (100% Offline Mode - Paid License Only)
+app.get('/api/download/desktop-app', requireLicensedForDownload, (req, res) => {
   const filePath = path.join(__dirname, '..', 'Desktop app', 'dist_installer', 'POS Desktop Application Setup 1.0.1.exe');
   if (fs.existsSync(filePath)) {
     res.download(filePath, 'CloudPOS-Desktop-Offline-Setup.exe');
@@ -144,7 +216,7 @@ app.get('/api/download/desktop-app', (req, res) => {
   }
 });
 
-app.get('/api/download/desktop-app-portable', (req, res) => {
+app.get('/api/download/desktop-app-portable', requireLicensedForDownload, (req, res) => {
   const filePath = path.join(__dirname, '..', 'Desktop app', 'dist_installer', 'POS Desktop Application Portable.exe');
   if (fs.existsSync(filePath)) {
     res.download(filePath, 'CloudPOS-Desktop-Portable.exe');

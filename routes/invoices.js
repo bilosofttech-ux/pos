@@ -683,12 +683,19 @@ router.post('/', async (req, res, next) => {
           }
         }
 
+        const custTenantFilter = currentTenantUserId ? { OR: [{ userId: currentTenantUserId }, { userId: null }] } : {};
         if (isCounterSale) {
-          // ALWAYS use Default Counter Sale Account #1 in the database — DO NOT create a new customer code!
-          let defaultCounter = await tx.customer.findFirst({ where: { accountNo: 1 } });
+          // ALWAYS use Default Counter Sale Account #1 for this tenant — DO NOT mix tenants!
+          let defaultCounter = await tx.customer.findFirst({
+            where: { accountNo: 1, ...(currentTenantUserId ? { userId: currentTenantUserId } : {}) },
+          });
+          if (!defaultCounter) {
+            defaultCounter = await tx.customer.findFirst({ where: { accountNo: 1 } });
+          }
           if (!defaultCounter) {
             defaultCounter = await tx.customer.create({
               data: {
+                userId: currentTenantUserId,
                 accountNo: 1,
                 name: 'Counter Sale',
                 address: customerAddress || 'Local Wholesale Market',
@@ -699,7 +706,7 @@ router.post('/', async (req, res, next) => {
           targetCustomerId = defaultCounter.id;
         } else {
           if (customerId && typeof customerId === 'string' && customerId.length > 20) {
-            const custById = await tx.customer.findUnique({ where: { id: customerId } });
+            const custById = await tx.customer.findFirst({ where: { id: customerId, ...custTenantFilter } });
             if (custById) targetCustomerId = custById.id;
           }
 
@@ -707,23 +714,29 @@ router.post('/', async (req, res, next) => {
           if (!targetCustomerId && codeToTry && String(codeToTry) !== '1') {
             const accNoNum = parseInt(codeToTry, 10);
             if (!isNaN(accNoNum)) {
-              const custByAcc = await tx.customer.findUnique({ where: { accountNo: accNoNum } });
+              const custByAcc = await tx.customer.findFirst({ where: { accountNo: accNoNum, ...custTenantFilter } });
               if (custByAcc) targetCustomerId = custByAcc.id;
             }
           }
 
           if (!targetCustomerId && resolvedCustName && resolvedCustName.toLowerCase() !== 'counter sale') {
             const custByName = await tx.customer.findFirst({
-              where: { name: resolvedCustName },
+              where: { name: resolvedCustName, ...custTenantFilter },
             });
             if (custByName) targetCustomerId = custByName.id;
           }
 
           if (!targetCustomerId) {
-            let defaultCounter = await tx.customer.findFirst({ where: { accountNo: 1 } });
+            let defaultCounter = await tx.customer.findFirst({
+              where: { accountNo: 1, ...(currentTenantUserId ? { userId: currentTenantUserId } : {}) },
+            });
+            if (!defaultCounter) {
+              defaultCounter = await tx.customer.findFirst({ where: { accountNo: 1 } });
+            }
             if (!defaultCounter) {
               defaultCounter = await tx.customer.create({
                 data: {
+                  userId: currentTenantUserId,
                   accountNo: 1,
                   name: 'Counter Sale',
                   address: customerAddress || 'Local Wholesale Market',
@@ -736,20 +749,24 @@ router.post('/', async (req, res, next) => {
         }
 
         // Process line items and decrement product stock quantity & batch stock
+        const prodTenantWhere = currentTenantUserId ? { userId: currentTenantUserId } : {};
         const invoiceItemsData = [];
         for (const item of items) {
           let prod = null;
           const targetProdId = item.productId || item.id;
-          const codeStr = String(item.code || item.productCode || '');
+          const codeStr = String(item.code || item.productCode || '').trim();
 
           if (targetProdId && typeof targetProdId === 'string' && targetProdId.length > 20) {
-            prod = await tx.product.findUnique({ where: { id: targetProdId } });
-          }
-          if (!prod && codeStr) {
-            prod = await tx.product.findFirst({ where: { productCode: codeStr } });
+            const byId = await tx.product.findUnique({ where: { id: targetProdId } });
+            if (byId && (!currentTenantUserId || !byId.userId || byId.userId === currentTenantUserId)) {
+              prod = byId;
+            }
           }
           if (!prod && item.name) {
-            prod = await tx.product.findFirst({ where: { name: item.name } });
+            prod = await tx.product.findFirst({ where: { name: item.name, ...prodTenantWhere } });
+          }
+          if (!prod && codeStr) {
+            prod = await tx.product.findFirst({ where: { productCode: codeStr, ...prodTenantWhere } });
           }
 
           const qtySold = parseInt(item.quantity || item.qty || '1', 10);
@@ -800,19 +817,22 @@ router.post('/', async (req, res, next) => {
             }
           } else {
             // Auto-create product if missing to maintain data integrity
-            let defaultVendor = await tx.vendor.findFirst();
+            let defaultVendor = await tx.vendor.findFirst({
+              where: currentTenantUserId ? { OR: [{ userId: currentTenantUserId }, { userId: null }] } : {},
+            });
             if (!defaultVendor) {
               defaultVendor = await tx.vendor.create({
-                data: { vendorNo: 1, name: 'General', area: 'Main Market', contactNo: 'N/A' },
+                data: { userId: currentTenantUserId, vendorNo: 1, name: 'General', area: 'Main Market', contactNo: 'N/A' },
               });
             }
 
             prod = await tx.product.create({
               data: {
+                userId: currentTenantUserId,
                 productCode: codeStr || String(Date.now()),
                 name: item.name || `Medicine ${codeStr}`,
                 vendorId: defaultVendor.id,
-                retailPrice: parseFloat(item.retailPrice || item.retail || '100'),
+                retailPrice: parseFloat(item.retailPrice || item.retail || item.stp || '100'),
                 tradePrice: parseFloat(item.stp || '85'),
                 costPrice: parseFloat(item.costPrice || item.stp || '85'),
                 stockQuantity: 0,
@@ -830,28 +850,54 @@ router.post('/', async (req, res, next) => {
             (parseFloat(item.stp || item.price || '0') * 0.85)
           ) || 0;
 
+          const qtySafe = Math.max(1, qtySold || 1);
+          const rawNet = parseFloat(item.netAmount !== undefined ? item.netAmount : (item.net || '0')) || 0;
+          let resolvedStp = parseFloat(item.stp !== undefined ? item.stp : (item.price || '0')) || 0;
+          if (resolvedStp <= 0 && rawNet > 0) {
+            resolvedStp = parseFloat((rawNet / qtySafe).toFixed(2));
+          } else if (resolvedStp <= 0) {
+            resolvedStp = parseFloat(prod.retailPrice || prod.tradePrice || 0) || 0;
+          }
+          const resolvedNet = rawNet > 0 ? rawNet : parseFloat((resolvedStp * qtySafe).toFixed(2));
+
           invoiceItemsData.push({
             productId: prod.id,
             batchId: matchedBatch ? matchedBatch.id : null,
             batchNo: targetBatchNo,
             expiryDate: parsedExpiry || (prod ? prod.expiryDate : null),
-            stp: parseFloat(item.stp || item.price || '0') || 0,
+            stp: parseFloat(resolvedStp.toFixed(2)),
             costPrice: parseFloat((itemCostPrice || 0).toFixed(2)) || 0,
             quantity: qtySold || 1,
             bonus: bonusSold || 0,
             discount: parseFloat(item.discount !== undefined ? item.discount : (item.disc ? String(item.disc).replace('%', '') : '0')) || 0,
             salesTax: parseFloat(item.salesTax || item.stax || '0') || 0,
-            netAmount: parseFloat(item.netAmount || item.net || (prod.tradePrice * qtySold)) || 0,
+            netAmount: resolvedNet,
           });
         }
 
-        // Resolve paid amount & payment method (Counter Sale #1 is always 100% cash paid)
+        // Resolve paid amount & payment method (Counter Sale supports Cash, BankTransfer, or Split without credit)
         const custObj = await tx.customer.findUnique({ where: { id: targetCustomerId } });
         const isCounter = custObj && (custObj.accountNo === 1 || custObj.name.toLowerCase().includes('counter'));
         const methodUsed = req.body.paymentMethod || 'Cash';
-        const totalPaidAmount = isCounter ? calculatedTotal : (req.body.paidAmount !== undefined ? parseFloat(req.body.paidAmount) : calculatedTotal);
-        const cashPortion = isCounter ? calculatedTotal : (req.body.cashPaid !== undefined ? parseFloat(req.body.cashPaid) : (methodUsed === 'Cash' ? totalPaidAmount : 0));
-        const bankPortion = isCounter ? 0 : (req.body.bankPaid !== undefined ? parseFloat(req.body.bankPaid) : (methodUsed === 'BankTransfer' ? totalPaidAmount : 0));
+        const totalPaidAmount = isCounter
+          ? calculatedTotal
+          : (req.body.paidAmount !== undefined ? parseFloat(req.body.paidAmount) : calculatedTotal);
+
+        let cashPortion = 0;
+        let bankPortion = 0;
+        if (methodUsed === 'Split') {
+          cashPortion = req.body.cashPaid !== undefined ? parseFloat(req.body.cashPaid) : 0;
+          bankPortion = req.body.bankPaid !== undefined ? parseFloat(req.body.bankPaid) : 0;
+          if (isCounter && Math.abs((cashPortion + bankPortion) - calculatedTotal) > 0.01) {
+            cashPortion = Math.max(0, calculatedTotal - bankPortion);
+          }
+        } else if (methodUsed === 'BankTransfer') {
+          bankPortion = req.body.bankPaid !== undefined ? parseFloat(req.body.bankPaid) : totalPaidAmount;
+          cashPortion = 0;
+        } else {
+          cashPortion = req.body.cashPaid !== undefined ? parseFloat(req.body.cashPaid) : totalPaidAmount;
+          bankPortion = 0;
+        }
         const bankRef = req.body.bankRef || '';
 
         // Create Invoice Record
@@ -1067,21 +1113,26 @@ router.put('/:id', async (req, res, next) => {
       // =========================================================================
 
       // 2a. Re-apply new product line items & deduct stock and batch stock
+      const editTenantUserId = existing.userId || userId || null;
+      const editProdTenantWhere = editTenantUserId ? { userId: editTenantUserId } : {};
       const newInvoiceItemsData = [];
       if (items && Array.isArray(items) && items.length > 0) {
         for (const item of items) {
           let prod = null;
           const targetProdId = item.productId || item.id;
-          const codeStr = String(item.code || item.productCode || '');
+          const codeStr = String(item.code || item.productCode || '').trim();
 
           if (targetProdId && typeof targetProdId === 'string' && targetProdId.length > 20) {
-            prod = await tx.product.findUnique({ where: { id: targetProdId } });
-          }
-          if (!prod && codeStr) {
-            prod = await tx.product.findFirst({ where: { productCode: codeStr } });
+            const byId = await tx.product.findUnique({ where: { id: targetProdId } });
+            if (byId && (!editTenantUserId || !byId.userId || byId.userId === editTenantUserId)) {
+              prod = byId;
+            }
           }
           if (!prod && item.name) {
-            prod = await tx.product.findFirst({ where: { name: item.name } });
+            prod = await tx.product.findFirst({ where: { name: item.name, ...editProdTenantWhere } });
+          }
+          if (!prod && codeStr) {
+            prod = await tx.product.findFirst({ where: { productCode: codeStr, ...editProdTenantWhere } });
           }
 
           const qtySold = parseInt(item.quantity || item.qty || '1', 10);
@@ -1126,19 +1177,22 @@ router.put('/:id', async (req, res, next) => {
               console.warn('Batch deduction notice on edit:', bErr.message);
             }
           } else {
-            let defaultVendor = await tx.vendor.findFirst();
+            let defaultVendor = await tx.vendor.findFirst({
+              where: editTenantUserId ? { OR: [{ userId: editTenantUserId }, { userId: null }] } : {},
+            });
             if (!defaultVendor) {
               defaultVendor = await tx.vendor.create({
-                data: { vendorNo: 1, name: 'General', area: 'Main Market', contactNo: 'N/A' },
+                data: { userId: editTenantUserId, vendorNo: 1, name: 'General', area: 'Main Market', contactNo: 'N/A' },
               });
             }
 
             prod = await tx.product.create({
               data: {
+                userId: editTenantUserId,
                 productCode: codeStr || String(Date.now()),
                 name: item.name || `Medicine ${codeStr}`,
                 vendorId: defaultVendor.id,
-                retailPrice: parseFloat(item.retailPrice || item.retail || '100'),
+                retailPrice: parseFloat(item.retailPrice || item.retail || item.stp || '100'),
                 tradePrice: parseFloat(item.stp || '85'),
                 costPrice: parseFloat(item.costPrice || item.stp || '85'),
                 stockQuantity: 0,
@@ -1156,18 +1210,28 @@ router.put('/:id', async (req, res, next) => {
             (parseFloat(item.stp || item.price || '0') * 0.85)
           ) || 0;
 
+          const qtySafe = Math.max(1, qtySold || 1);
+          const rawNet = parseFloat(item.netAmount !== undefined ? item.netAmount : (item.net || '0')) || 0;
+          let resolvedStp = parseFloat(item.stp !== undefined ? item.stp : (item.price || '0')) || 0;
+          if (resolvedStp <= 0 && rawNet > 0) {
+            resolvedStp = parseFloat((rawNet / qtySafe).toFixed(2));
+          } else if (resolvedStp <= 0) {
+            resolvedStp = parseFloat(prod.retailPrice || prod.tradePrice || 0) || 0;
+          }
+          const resolvedNet = rawNet > 0 ? rawNet : parseFloat((resolvedStp * qtySafe).toFixed(2));
+
           newInvoiceItemsData.push({
             productId: prod.id,
             batchId: matchedBatch ? matchedBatch.id : undefined,
             batchNo: targetBatchNo,
             expiryDate: parsedExpiry || (prod ? prod.expiryDate : null),
-            stp: parseFloat(item.stp || item.price || '0'),
+            stp: parseFloat(resolvedStp.toFixed(2)),
             costPrice: parseFloat(itemCostPrice.toFixed(2)),
             quantity: qtySold,
             bonus: bonusSold,
             discount: parseFloat(item.discount !== undefined ? item.discount : (item.disc ? String(item.disc).replace('%', '') : '0')),
             salesTax: parseFloat(item.salesTax || item.stax || '0'),
-            netAmount: parseFloat(item.netAmount || item.net || (prod.tradePrice * qtySold)),
+            netAmount: resolvedNet,
           });
         }
       }
