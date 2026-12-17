@@ -1491,6 +1491,84 @@ router.delete('/:id', async (req, res) => {
   }
 });
 
+// POST /api/users/delete-account - Self-service permanent account & data deletion (Play Store Policy)
+router.post('/delete-account', async (req, res) => {
+  try {
+    const { userId, identifier, email, password } = req.body;
+    const lookup = identifier || email || userId || req.headers['x-user-id'];
+
+    if (!lookup || !password) {
+      return res.status(400).json({ error: 'Account email/username and current password are required.' });
+    }
+
+    const cleanLookup = String(lookup).toLowerCase().trim();
+    const cleanPassword = String(password).trim();
+
+    let user = null;
+    if (userId || req.headers['x-user-id']) {
+      const targetId = String(userId || req.headers['x-user-id']).trim();
+      user = await prisma.user.findUnique({ where: { id: targetId } });
+    }
+    if (!user && cleanLookup.includes('@')) {
+      user = await findUserByEmailOrCanonical(cleanLookup);
+    }
+    if (!user) {
+      user = await prisma.user.findFirst({
+        where: {
+          OR: [{ id: cleanLookup }, { username: cleanLookup }, { email: cleanLookup }],
+        },
+      });
+    }
+
+    if (!user) {
+      return res.status(404).json({ error: 'No matching user account found.' });
+    }
+
+    if (user.role === 'SuperAdmin' || (user.role === 'Admin' && user.username.toLowerCase() === 'admin')) {
+      return res.status(400).json({ error: 'Primary system administrator account cannot be self-deleted.' });
+    }
+
+    if (!verifyPassword(cleanPassword, user.password.trim())) {
+      return res.status(401).json({ error: 'Incorrect password. Account deletion cancelled.' });
+    }
+
+    const canonEmail = user.canonicalEmail || (user.email ? canonicalizeEmail(user.email) : null);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.invoice.deleteMany({ where: { userId: user.id } });
+      await tx.purchase.deleteMany({ where: { userId: user.id } });
+      await tx.supplierClaim.deleteMany({ where: { userId: user.id } });
+      await tx.stockAdjustment.deleteMany({ where: { userId: user.id } });
+      await tx.accountTransaction.deleteMany({ where: { userId: user.id } });
+      await tx.product.deleteMany({ where: { userId: user.id } });
+      await tx.customer.deleteMany({ where: { userId: user.id } });
+      await tx.vendor.deleteMany({ where: { userId: user.id } });
+      await tx.employee.deleteMany({ where: { userId: user.id } });
+      await tx.fixedAsset.deleteMany({ where: { userId: user.id } });
+      await tx.bankAccount.deleteMany({ where: { userId: user.id } });
+      await tx.company.deleteMany({ where: { userId: user.id } });
+      if (canonEmail) {
+        await tx.emailOtp.deleteMany({ where: { email: canonEmail } });
+      }
+      await tx.userPermission.deleteMany({ where: { userId: user.id } });
+      await tx.user.delete({ where: { id: user.id } });
+    });
+
+    permissionsCache.delete(user.id);
+    if (req.app?.locals?.invalidateTenantUser) {
+      req.app.locals.invalidateTenantUser(user.id);
+    }
+
+    return res.json({
+      success: true,
+      message: 'Your account and all associated store data have been permanently deleted.',
+    });
+  } catch (err) {
+    console.error('Error in self-service delete-account:', err);
+    return res.status(500).json({ error: err.message || 'Failed to delete account' });
+  }
+});
+
 
 // GET /api/users/trial-status - Authoritative server-verified trial & annual package countdown
 router.get('/trial-status', async (req, res) => {

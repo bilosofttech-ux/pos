@@ -51,6 +51,7 @@ const checkTrialAndLicenseMiddleware = async (req, res, next) => {
     reqPath.startsWith('/users/google-login') ||
     reqPath.startsWith('/users/forgot-password') ||
     reqPath.startsWith('/users/reset-password') ||
+    reqPath.startsWith('/users/delete-account') ||
     reqPath.startsWith('/users/trial-status') ||
     reqPath.startsWith('/users/license/activate')
   ) {

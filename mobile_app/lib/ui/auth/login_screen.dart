@@ -19,17 +19,22 @@ class _LoginScreenState extends State<LoginScreen> {
   // Login
   final _loginIdCtrl = TextEditingController();
   final _loginPassCtrl = TextEditingController();
+  final _loginOtpCtrl = TextEditingController();
+  bool _loginRequiresOtp = false;
+  String _loginOtpEmail = '';
 
   // Register
   final _fullNameCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _usernameCtrl = TextEditingController();
+  final _regOtpCtrl = TextEditingController();
   final _businessCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
   final _cityCtrl = TextEditingController(text: 'Karachi');
   final _regPassCtrl = TextEditingController();
   final _regConfirmCtrl = TextEditingController();
   String _businessType = 'Pharmacy';
+  bool _regOtpSent = false;
 
   // Forgot Password
   final _forgotEmailCtrl = TextEditingController();
@@ -41,9 +46,11 @@ class _LoginScreenState extends State<LoginScreen> {
   void dispose() {
     _loginIdCtrl.dispose();
     _loginPassCtrl.dispose();
+    _loginOtpCtrl.dispose();
     _fullNameCtrl.dispose();
     _emailCtrl.dispose();
     _usernameCtrl.dispose();
+    _regOtpCtrl.dispose();
     _businessCtrl.dispose();
     _phoneCtrl.dispose();
     _cityCtrl.dispose();
@@ -55,11 +62,23 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
+  String? _validateStrongPassword(String pwd) {
+    if (pwd.length < 6) return 'Password must be at least 6 characters long.';
+    if (!RegExp(r'[A-Z]').hasMatch(pwd)) return 'Password must include an uppercase letter (A-Z).';
+    if (!RegExp(r'[0-9]').hasMatch(pwd)) return 'Password must include a number (0-9).';
+    if (!RegExp(r'[^A-Za-z0-9]').hasMatch(pwd)) return 'Password must include a special symbol (!@#\$%^&*).';
+    return null;
+  }
+
   Future<void> _handleLogin() async {
     final id = _loginIdCtrl.text.trim();
     final pass = _loginPassCtrl.text.trim();
     if (id.isEmpty || pass.isEmpty) {
       showAppSnack(context, 'Please enter Email/Username and Password.', isError: true);
+      return;
+    }
+    if (_loginRequiresOtp && _loginOtpCtrl.text.trim().length < 4) {
+      showAppSnack(context, 'Please enter the 6-digit Gmail OTP code.', isError: true);
       return;
     }
 
@@ -70,8 +89,25 @@ class _LoginScreenState extends State<LoginScreen> {
         'username': id,
         'email': id,
         'password': pass,
+        if (_loginRequiresOtp && _loginOtpCtrl.text.trim().isNotEmpty)
+          'otpCode': _loginOtpCtrl.text.trim(),
       });
-      if (res is Map<String, dynamic> && res['id'] != null) {
+      if (res is Map<String, dynamic> && res['requiresVerification'] == true) {
+        setState(() {
+          _loginRequiresOtp = true;
+          _loginOtpEmail = (res['email'] ?? id).toString();
+        });
+        if (mounted) {
+          showAppSnack(
+            context,
+            (res['message'] ?? 'Verification OTP sent to $_loginOtpEmail.').toString(),
+          );
+        }
+      } else if (res is Map<String, dynamic> && res['id'] != null) {
+        setState(() {
+          _loginRequiresOtp = false;
+          _loginOtpCtrl.clear();
+        });
         await app.setUserSession(res);
       } else {
         if (mounted) showAppSnack(context, 'Invalid response from server.', isError: true);
@@ -83,9 +119,63 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  Future<void> _handleResendLoginOtp() async {
+    final target = _loginOtpEmail.isNotEmpty ? _loginOtpEmail : _loginIdCtrl.text.trim();
+    if (target.isEmpty) return;
+    setState(() => _loading = true);
+    try {
+      final app = context.read<AppProvider>();
+      final res = await app.api.post('/users/resend-otp', body: {
+        'email': target,
+        'purpose': 'login_verify',
+      });
+      if (mounted) {
+        showAppSnack(
+          context,
+          (res is Map ? res['message'] : null)?.toString() ?? 'Verification OTP resent.',
+        );
+      }
+    } catch (e) {
+      if (mounted) showAppSnack(context, e.toString(), isError: true);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _handleSendSignupOtp({bool isResend = false}) async {
+    final email = _emailCtrl.text.trim();
+    if (email.isEmpty || !email.contains('@') || !email.contains('.')) {
+      showAppSnack(context, 'Please enter a valid Gmail / email address first.', isError: true);
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      final app = context.read<AppProvider>();
+      final endpoint = isResend ? '/users/resend-otp' : '/users/send-signup-otp';
+      final res = await app.api.post(endpoint, body: {
+        'email': email,
+        'fullName': _fullNameCtrl.text.trim(),
+        'purpose': 'register',
+        if (isResend) 'isResend': true,
+      });
+      setState(() => _regOtpSent = true);
+      if (mounted) {
+        showAppSnack(
+          context,
+          (res is Map ? res['message'] : null)?.toString() ?? 'Verification OTP sent to $email.',
+        );
+      }
+    } catch (e) {
+      if (mounted) showAppSnack(context, e.toString(), isError: true);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
   Future<void> _handleRegister() async {
     final fullName = _fullNameCtrl.text.trim();
     final email = _emailCtrl.text.trim();
+    final otpCode = _regOtpCtrl.text.trim();
     final pass = _regPassCtrl.text.trim();
     final confirm = _regConfirmCtrl.text.trim();
 
@@ -95,6 +185,15 @@ class _LoginScreenState extends State<LoginScreen> {
     }
     if (!email.contains('@') || !email.contains('.')) {
       showAppSnack(context, 'Please enter a valid email address.', isError: true);
+      return;
+    }
+    if (otpCode.length < 4) {
+      showAppSnack(context, 'Please request and enter the 6-digit Gmail OTP code.', isError: true);
+      return;
+    }
+    final pwdErr = _validateStrongPassword(pass);
+    if (pwdErr != null) {
+      showAppSnack(context, pwdErr, isError: true);
       return;
     }
     if (pass != confirm) {
@@ -109,6 +208,7 @@ class _LoginScreenState extends State<LoginScreen> {
         'fullName': fullName,
         'email': email,
         'username': _usernameCtrl.text.trim().isEmpty ? null : _usernameCtrl.text.trim(),
+        'otpCode': otpCode,
         'password': pass,
         'businessName': _businessCtrl.text.trim(),
         'businessType': _businessType,
@@ -127,7 +227,7 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  Future<void> _handleSendOtp() async {
+  Future<void> _handleSendOtp({bool isResend = false}) async {
     final email = _forgotEmailCtrl.text.trim();
     if (email.isEmpty) {
       showAppSnack(context, 'Please enter your email or username.', isError: true);
@@ -136,11 +236,17 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _loading = true);
     try {
       final app = context.read<AppProvider>();
-      final res = await app.api.post('/users/forgot-password', body: {'email': email});
+      final endpoint = isResend ? '/users/resend-otp' : '/users/forgot-password';
+      final res = await app.api.post(endpoint, body: {
+        'email': email,
+        if (isResend) 'purpose': 'forgot_password',
+      });
       setState(() => _codeSent = true);
       if (mounted) {
-        final code = res['code']?.toString() ?? '';
-        showAppSnack(context, code.isNotEmpty ? 'OTP Code: $code' : 'Verification code generated.');
+        showAppSnack(
+          context,
+          (res is Map ? res['message'] : null)?.toString() ?? 'Verification code sent to your Gmail inbox.',
+        );
       }
     } catch (e) {
       if (mounted) showAppSnack(context, e.toString(), isError: true);
@@ -157,15 +263,23 @@ class _LoginScreenState extends State<LoginScreen> {
       showAppSnack(context, 'All fields are required.', isError: true);
       return;
     }
+    final pwdErr = _validateStrongPassword(newPass);
+    if (pwdErr != null) {
+      showAppSnack(context, pwdErr, isError: true);
+      return;
+    }
     setState(() => _loading = true);
     try {
       final app = context.read<AppProvider>();
-      await app.api.post('/users/reset-password', body: {
+      final res = await app.api.post('/users/reset-password', body: {
         'email': email,
         'code': code,
         'newPassword': newPass,
       });
-      if (mounted) {
+      if (res is Map<String, dynamic> && res['user'] is Map<String, dynamic>) {
+        await app.setUserSession(Map<String, dynamic>.from(res['user']));
+        if (mounted) showAppSnack(context, 'Password reset successfully!');
+      } else if (mounted) {
         showAppSnack(context, 'Password reset! Please log in.');
         setState(() {
           _mode = 'login';
@@ -352,6 +466,25 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
           onSubmitted: (_) => _handleLogin(),
         ),
+        if (_loginRequiresOtp) ...[
+          const SizedBox(height: 12),
+          TextField(
+            controller: _loginOtpCtrl,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(
+              labelText: '6-Digit Gmail OTP',
+              helperText: 'Code sent to $_loginOtpEmail',
+              prefixIcon: const Icon(Icons.verified_user_outlined),
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: _loading ? null : _handleResendLoginOtp,
+              child: const Text('Resend OTP'),
+            ),
+          ),
+        ],
         const SizedBox(height: 8),
         Align(
           alignment: Alignment.centerRight,
@@ -365,7 +498,7 @@ class _LoginScreenState extends State<LoginScreen> {
           onPressed: _loading ? null : _handleLogin,
           child: _loading
               ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-              : const Text('Sign In'),
+              : Text(_loginRequiresOtp ? 'Verify & Sign In' : 'Sign In'),
         ),
       ],
     );
@@ -384,10 +517,35 @@ class _LoginScreenState extends State<LoginScreen> {
           decoration: const InputDecoration(labelText: 'Full Name *', prefixIcon: Icon(Icons.badge_outlined)),
         ),
         const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _emailCtrl,
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(labelText: 'Gmail / Email *', prefixIcon: Icon(Icons.email_outlined)),
+              ),
+            ),
+            const SizedBox(width: 8),
+            SizedBox(
+              height: 52,
+              child: OutlinedButton(
+                onPressed: _loading ? null : () => _handleSendSignupOtp(isResend: _regOtpSent),
+                child: Text(_regOtpSent ? 'Resend' : 'Send OTP'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
         TextField(
-          controller: _emailCtrl,
-          keyboardType: TextInputType.emailAddress,
-          decoration: const InputDecoration(labelText: 'Email Address *', prefixIcon: Icon(Icons.email_outlined)),
+          controller: _regOtpCtrl,
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(
+            labelText: '6-Digit Gmail Verification OTP *',
+            helperText: _regOtpSent ? 'Enter the code sent to your email' : 'Tap Send OTP to verify your Gmail',
+            prefixIcon: const Icon(Icons.mark_email_read_outlined),
+          ),
         ),
         const SizedBox(height: 12),
         TextField(
@@ -481,16 +639,23 @@ class _LoginScreenState extends State<LoginScreen> {
           TextField(
             controller: _newPassCtrl,
             obscureText: true,
-            decoration: const InputDecoration(labelText: 'New Password'),
+            decoration: const InputDecoration(labelText: 'New Password (A-Z, 0-9, symbol, 6+ chars)'),
           ),
-          const SizedBox(height: 14),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: _loading ? null : () => _handleSendOtp(isResend: true),
+              child: const Text('Resend Code'),
+            ),
+          ),
+          const SizedBox(height: 8),
           ElevatedButton(
             onPressed: _loading ? null : _handleResetPassword,
             child: const Text('Reset Password'),
           ),
         ] else
           ElevatedButton(
-            onPressed: _loading ? null : _handleSendOtp,
+            onPressed: _loading ? null : () => _handleSendOtp(),
             child: const Text('Send Verification Code'),
           ),
       ],

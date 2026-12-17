@@ -573,6 +573,102 @@ class _SettingsTab extends StatelessWidget {
                     );
                   },
                 ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.privacy_tip_outlined),
+                  title: const Text('Privacy Policy & Data Safety'),
+                  subtitle: const Text('https://bilosoftech.com/privacy-policy', style: TextStyle(fontSize: 12)),
+                  onTap: () {
+                    showDialog(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: const Text('Privacy Policy'),
+                        content: const Text(
+                          'Bilosoft Tech (CloudPOS & ERP) stores your account, inventory, and sales data securely over HTTPS on bilosoftech.com.\n\n'
+                          'Full policy: https://bilosoftech.com/privacy-policy\n'
+                          'Account deletion: https://bilosoftech.com/delete-account',
+                        ),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.delete_forever_outlined, color: AppColors.rose),
+                  title: const Text('Delete Account & Data', style: TextStyle(color: AppColors.rose)),
+                  subtitle: const Text('Permanently erase account and store records', style: TextStyle(fontSize: 12)),
+                  onTap: () {
+                    final pwdCtrl = TextEditingController();
+                    bool deleting = false;
+                    showDialog(
+                      context: context,
+                      builder: (ctx) => StatefulBuilder(
+                        builder: (ctx, setDialogState) => AlertDialog(
+                          title: const Text('Delete Account Permanently?'),
+                          content: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'This permanently deletes your user account and all associated store data. Enter your password to confirm.',
+                                style: TextStyle(fontSize: 13),
+                              ),
+                              const SizedBox(height: 12),
+                              TextField(
+                                controller: pwdCtrl,
+                                obscureText: true,
+                                decoration: const InputDecoration(labelText: 'Current Password'),
+                              ),
+                            ],
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: deleting ? null : () => Navigator.pop(ctx),
+                              child: const Text('Cancel'),
+                            ),
+                            ElevatedButton(
+                              style: ElevatedButton.styleFrom(backgroundColor: AppColors.rose),
+                              onPressed: deleting
+                                  ? null
+                                  : () async {
+                                      final pwd = pwdCtrl.text.trim();
+                                      if (pwd.isEmpty) {
+                                        showAppSnack(context, 'Enter your password to confirm.', isError: true);
+                                        return;
+                                      }
+                                      setDialogState(() => deleting = true);
+                                      try {
+                                        await app.api.post('/users/delete-account', body: {
+                                          'userId': app.currentUser?['id'],
+                                          'password': pwd,
+                                        });
+                                        if (ctx.mounted) Navigator.pop(ctx);
+                                        await app.logout();
+                                        if (context.mounted) {
+                                          showAppSnack(context, 'Account permanently deleted.');
+                                        }
+                                      } catch (e) {
+                                        setDialogState(() => deleting = false);
+                                        if (context.mounted) showAppSnack(context, e.toString(), isError: true);
+                                      }
+                                    },
+                              child: deleting
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                    )
+                                  : const Text('Delete Forever'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
               ],
             ),
           ),
